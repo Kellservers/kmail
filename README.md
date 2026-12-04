@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://github.com/Kellservers/kmail">
-  <img src="https://raw.githubusercontent.com/Kellservers/kmail/main/public/assets/brand/kmail-logo-dark.png" width="360" alt="KMail">
+  <img src="https://raw.githubusercontent.com/Kellservers/kmail/main/public/assets/brand/kmail-logo-light.png" width="360" alt="KMail">
 </a>
 
 # KMail
