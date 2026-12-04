@@ -4,8 +4,6 @@
   <img src="https://raw.githubusercontent.com/Kellservers/kmail/main/public/assets/brand/kmail-logo-light.png" width="360" alt="KMail">
 </a>
 
-# KMail
-
 **A self-hostable webmail application for managing email accounts from one modern workspace.**
 
 [![PHP](https://img.shields.io/badge/PHP-8.4.1%2B-777BB4?logo=php&logoColor=white)](https://www.php.net/)
