@@ -1,0 +1,1 @@
+<div role="status" aria-label="Loading" {{ $attributes->merge(['class' => 'flex animate-pulse flex-col gap-3 motion-reduce:animate-none']) }}><span class="sr-only">Loading…</span><div class="h-4 w-2/3 rounded bg-muted"></div><div class="h-4 rounded bg-muted"></div><div class="h-4 w-1/2 rounded bg-muted"></div></div>

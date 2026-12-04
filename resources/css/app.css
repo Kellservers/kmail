@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+    :root { --canvas: 248 250 252; --surface: 255 255 255; --muted: 241 245 249; --ink: 15 23 42; --subtle: 71 85 105; --line: 203 213 225; --brand: 53 37 205; --on-brand: 255 255 255; color-scheme: light; }
+    .dark { --canvas: 11 15 25; --surface: 17 24 39; --muted: 30 41 59; --ink: 241 245 249; --subtle: 148 163 184; --line: 51 65 85; --brand: 165 180 252; --on-brand: 30 27 75; color-scheme: dark; }
+    body { @apply bg-canvas text-ink font-sans text-sm antialiased; }
+    [x-cloak] { display: none !important; }
+    :focus-visible { @apply outline-none ring-2 ring-brand ring-offset-2 ring-offset-surface; }
+    input, select, textarea { @apply rounded border-line bg-surface text-ink text-sm focus:border-brand focus:ring-brand disabled:cursor-not-allowed disabled:opacity-50; }
+    input[type=checkbox] { @apply text-brand; }
+    button, a, input, select { touch-action: manipulation; }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
+}
+@layer components {
+    .km-button { @apply inline-flex items-center justify-center gap-sm px-lg py-sm rounded shrink-0 font-label text-label-lg transition-colors duration-state-change disabled:pointer-events-none disabled:opacity-50; }
+    .km-primary { @apply bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container hover:bg-light-primary dark:hover:bg-dark-primary; }
+    .km-secondary { @apply bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:bg-light-surface-container; }
+    .km-danger { @apply border-transparent bg-red-700 text-white hover:bg-red-800; }
+    .km-link { @apply text-brand underline-offset-4 hover:underline; }
+    .km-panel { @apply rounded-md border border-line bg-surface; }
+    .km-label { @apply block text-[13px] font-medium text-ink; }
+}
+
+@layer utilities {
+    .km-scrollbar { scrollbar-width: thin; scrollbar-color: #CBD5E1 transparent; }
+    .dark .km-scrollbar { scrollbar-color: #475569 transparent; }
+    .km-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+    .km-scrollbar::-webkit-scrollbar-track { background: transparent; }
+    .km-scrollbar::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 9999px; }
+    .dark .km-scrollbar::-webkit-scrollbar-thumb { background: #475569; }
+    .km-scrollbar::-webkit-scrollbar-thumb:hover { background: #64748B; }
+}
+
+@layer utilities {
+    .km-scrollbar-hidden { scrollbar-width: none; -ms-overflow-style: none; }
+    .km-scrollbar-hidden::-webkit-scrollbar { display: none; }
+}
+@layer components {
+    .km-mail-editor { @apply min-h-[200px] font-body text-body-md text-light-on-surface dark:text-dark-on-surface outline-none; }
+    .km-mail-editor p { @apply mb-md; }
+    .km-mail-editor ul { @apply list-disc pl-xl; }
+    .km-mail-editor ol { @apply list-decimal pl-xl; }
+    .km-mail-editor blockquote { @apply border-l-2 border-light-outline-variant dark:border-dark-outline-variant pl-md; }
+    .km-mail-editor a { @apply text-light-primary dark:text-dark-primary underline; }
+    .km-mail-editor h1 { @apply text-headline-lg font-semibold; }
+    .km-mail-editor h2 { @apply text-headline-md font-semibold; }
+    .km-mail-editor h3 { @apply text-title-md font-semibold; }
+}
+
+@layer components {
+    .km-email-body p { @apply whitespace-pre-wrap; }
+    .km-email-body blockquote { @apply border-l-2 border-light-outline-variant dark:border-dark-outline-variant pl-lg py-xs text-light-on-surface-variant dark:text-dark-on-surface-variant; }
+    .km-email-body > blockquote { @apply my-md; }
+    .km-email-body blockquote blockquote { @apply my-sm; }
+}
+
+@layer components {
+    .km-message-star .km-star-symbol svg { fill: none; }
+    .km-message-star[aria-pressed="true"] .km-star-symbol svg { fill: currentColor; }
+}

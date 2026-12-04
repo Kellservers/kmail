@@ -1,0 +1,5 @@
+@props(['label'])
+<div x-data="{ open: false, close() { this.open = false; this.$refs.trigger.focus(); }, move(event, direction) { const items = [...this.$refs.items.querySelectorAll('a,button')].filter(item => !item.disabled); if (!items.length) return; event.preventDefault(); items[(items.indexOf(document.activeElement) + direction + items.length) % items.length].focus(); } }" @click.outside="open = false" @keydown.escape.stop.prevent="close" class="relative">
+    <x-kmail.button variant="secondary" x-ref="trigger" @click="open = !open" @keydown.arrow-down.prevent="open = true; $nextTick(() => $refs.items.querySelector('a,button')?.focus())" x-bind:aria-expanded="open.toString()">{{ $label }}<x-kmail.icon name="chevron-down" /></x-kmail.button>
+    <div x-cloak x-show="open" x-ref="items" @keydown.arrow-down="move($event, 1)" @keydown.arrow-up="move($event, -1)" @keydown.tab="open = false" class="km-panel absolute start-0 z-20 mt-2 flex min-w-44 flex-col gap-1 p-1 shadow-md">{{ $slot }}</div>
+</div>
