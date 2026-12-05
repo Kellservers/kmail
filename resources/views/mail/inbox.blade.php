@@ -12,8 +12,7 @@
         </button>
 
         <a href="{{ route('mail.inbox') }}" class="flex items-center gap-sm shrink-0" data-inbox-action="home" data-inbox-target="inbox" :aria-current="page === 'inbox' ? 'page' : null">
-          <x-kmail.logo class="hidden lg:inline-flex" />
-          <span class="lg:hidden font-headline text-headline-md-mobile max-w-[100px] sm:max-w-[140px] truncate" x-text="pageTitle"></span>
+          <x-kmail.logo />
         </a>
       </div>
 
@@ -68,10 +67,16 @@
     <section data-inbox-extension id="inbox-account-menu" x-ref="accountMenu" x-show="accountOpen" x-cloak
          @click.outside="if (!$event.target.closest('[data-inbox-action=account]')) accountOpen = false"
          aria-label="Mailbox account" class="fixed right-sm left-sm sm:left-auto sm:right-md top-[56px] z-40 rounded-md bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant p-md shadow-md flex flex-col gap-md">
-      <span class="font-label text-label-md break-all">{{ auth('web')->user()->email }}</span><button type="button" data-theme-toggle data-single-theme-icon aria-label="Toggle theme" class="lg:hidden km-button km-secondary"><x-kmail.icon name="moon" />Theme</button><template x-for="account in linkedAccounts" :key="account.id"><button type="button" @click="switchAccount(account)" :disabled="account.active || switchingAccount" class="km-button km-secondary" x-text="account.address + (account.active ? ' · Active' : '')"></button></template><a href="{{ route('mail.settings') }}" @click.prevent="navigate($el.href)" class="text-body-sm">Manage mailboxes</a>
-      <form action="{{ route('mail.sign-out') }}" method="POST" x-data="ajaxForm()" @submit.prevent="submitForm($event)" :aria-busy="submitting">
-        @csrf<x-kmail.button type="submit" variant="secondary">Log out</x-kmail.button>
-      </form>
+      <span class="font-label text-label-md break-all">{{ auth('web')->user()->email }}</span>
+      <template x-for="account in linkedAccounts" :key="account.id"><button type="button" @click="switchAccount(account)" :disabled="account.active || switchingAccount" class="km-button km-secondary" x-text="account.address + (account.active ? ' · Active' : '')"></button></template>
+      <div class="flex items-center gap-sm">
+        <button type="button" data-theme-toggle data-single-theme-icon aria-label="Toggle theme" class="shrink-0 inline-flex items-center justify-center w-9 h-9 rounded hover:bg-light-surface-container dark:hover:bg-dark-surface-container"><x-kmail.icon name="moon" /></button>
+        <a href="{{ route('mail.settings') }}" @click.prevent="navigate($el.href)" class="km-button km-secondary !px-sm !text-label-md">Settings</a>
+        <form action="{{ route('mail.sign-out') }}" method="POST" x-data="ajaxForm()" @submit.prevent="submitForm($event)" :aria-busy="submitting" class="ml-auto shrink-0">
+          @csrf
+          <x-kmail.button type="submit" variant="secondary" class="!px-sm !text-label-md">Log out</x-kmail.button>
+        </form>
+      </div>
     </section>
 
 
