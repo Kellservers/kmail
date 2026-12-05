@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://github.com/Kellservers/kmail">
-  <img src="https://raw.githubusercontent.com/Kellservers/kmail/main/public/assets/brand/kmail-logo-light.png" width="360" alt="KMail">
+  <img src="https://raw.githubusercontent.com/Kellservers/kmail/main/public/assets/brand/kmail-logo-light.png" width="360" alt="Kmail">
 </a>
 
 **A self-hostable webmail application for managing email accounts from one modern workspace.**
@@ -22,17 +22,17 @@
 
 ## Overview
 
-**KMail** is a self-hostable webmail application built with Laravel. It provides a browser-based workspace for connecting to existing email mailboxes, reading and organizing messages, composing rich emails, managing contacts, and handling outbound delivery.
+**Kmail** is a self-hostable webmail application built with Laravel. It provides a browser-based workspace for connecting to existing email mailboxes, reading and organizing messages, composing rich emails, managing contacts, and handling outbound delivery.
 
-KMail supports two deployment models:
+Kmail supports two deployment models:
 
 1. **Hosting-panel integration:** connect mailboxes hosted through cPanel or DirectAdmin to their existing IMAP and SMTP services.
-2. **Independent installation:** deploy KMail on a compatible PHP host or server and connect it to supported mail providers.
+2. **Independent installation:** deploy Kmail on a compatible PHP host or server and connect it to supported mail providers.
 
 > [!IMPORTANT]
-> KMail is a webmail client and mailbox-management application, not an SMTP or IMAP server replacement, DNS manager, or hosting control panel. Mailboxes continue to be provided by your existing mail infrastructure.
+> Kmail is a webmail client and mailbox-management application, not an SMTP or IMAP server replacement, DNS manager, or hosting control panel. Mailboxes continue to be provided by your existing mail infrastructure.
 
-### Why KMail?
+### Why Kmail?
 
 - Host the webmail interface under your own domain.
 - Connect existing mailboxes instead of operating a mail server.
@@ -52,7 +52,8 @@ KMail supports two deployment models:
 - Configure and test mail-server profiles.
 - Maintain mailbox accounts and sender identities.
 - Organize folders and folder mappings.
-- Display mailbox quota information where supported.
+- Display real mailbox quota and usage where supported, cached at sign-in.
+- Keep a mailbox signed in for up to 30 days with the optional Remember me setting; signing out revokes remembered access.
 - Inspect server capabilities.
 - Support account-specific preferences and mailbox context.
 
@@ -65,21 +66,28 @@ KMail supports two deployment models:
 - Print messages.
 - Work with labels and message organization.
 - Recover from uncertain mailbox move operations.
+- Search using validated address, subject, body, date, status, and size filters.
+- Browse Starred and Important across folders and deduplicated All Mail.
+- Receive new-message notifications and acknowledge them.
+- View sanitized HTML, quoted replies, message details, source, and conversation references.
+- Load remote images only after explicit consent.
 
 ### Compose and send
 
 - Compose rich-text email with Tiptap.
 - Save drafts and reopen them for editing.
 - Add To, CC, and BCC recipients.
-- Manage signatures and contact suggestions.
+- Manage rich-text signatures, default Sent from name, templates, and contact suggestions.
 - Reply, reply-all, and forward messages.
 - Upload and remove draft attachments.
 - Prevent stale draft revisions from overwriting newer edits.
+- Sync drafts manually to the server with explicit keep-both conflict recovery.
+- Insert private inline images, forward original attachments, or send plain-text messages.
 - Submit outbound messages through configured SMTP services.
 
 ### Delivery reliability
 
-KMail uses an explicit outbound-delivery state model, including draft, scheduled, queued, submitting, accepted, retryable, failed, uncertain, cancelled, sent-copy-pending, and complete.
+Kmail uses an explicit outbound-delivery state model, including draft, scheduled, queued, submitting, accepted, retryable, failed, uncertain, cancelled, sent-copy-pending, and complete.
 
 - Idempotency keys for outbound operations.
 - Draft revision checks.
@@ -100,7 +108,8 @@ KMail uses an explicit outbound-delivery state model, including draft, scheduled
 
 ### User interface
 
-- Responsive desktop and mobile layouts.
+- Responsive desktop and mobile layouts: navigation drawer, full-width mobile list, separate reader with Back to messages, and floating Compose control.
+- Categorized settings tabs with AJAX saves.
 - Light and dark themes.
 - Sidebar and mailbox navigation.
 - Loading, error, and notification states.
@@ -132,12 +141,12 @@ KMail uses an explicit outbound-delivery state model, including draft, scheduled
 
 ### cPanel
 
-KMail can connect to mailboxes hosted on cPanel-managed domains when the account provides compatible IMAP and SMTP access.
+Kmail can connect to mailboxes hosted on cPanel-managed domains when the account provides compatible IMAP and SMTP access.
 
 1. Create email accounts in cPanel.
 2. Obtain the provider's IMAP and SMTP hostnames, ports, encryption modes, and usernames.
-3. Deploy KMail on a compatible web host or server.
-4. Configure the KMail mail-server profile.
+3. Deploy Kmail on a compatible web host or server.
+4. Configure the Kmail mail-server profile.
 5. Connect and test a mailbox.
 
 - [cPanel documentation](https://docs.cpanel.net/)
@@ -146,11 +155,11 @@ KMail can connect to mailboxes hosted on cPanel-managed domains when the account
 
 ### DirectAdmin
 
-KMail can connect to mailboxes hosted on DirectAdmin-managed domains when the mail service exposes compatible IMAP and SMTP endpoints.
+Kmail can connect to mailboxes hosted on DirectAdmin-managed domains when the mail service exposes compatible IMAP and SMTP endpoints.
 
 1. Create the domain and mailbox in DirectAdmin.
 2. Obtain the mail server's IMAP and SMTP settings.
-3. Deploy KMail on a compatible PHP server.
+3. Deploy Kmail on a compatible PHP server.
 4. Configure the mail-server profile.
 5. Connect and test the mailbox.
 
@@ -160,9 +169,9 @@ KMail can connect to mailboxes hosted on DirectAdmin-managed domains when the ma
 
 In an independent deployment:
 
-- KMail runs as its own web application.
+- Kmail runs as its own web application.
 - Mailboxes remain on any compatible IMAP/SMTP service.
-- The application database stores KMail users, mailbox references, preferences, and application records.
+- The application database stores Kmail users, mailbox references, preferences, and application records.
 - The mail provider remains responsible for receiving, storing, and relaying email.
 
 The administrator is responsible for DNS, TLS certificates, credentials, firewall policy, backups, scheduled tasks, and server maintenance.
@@ -173,7 +182,7 @@ The administrator is responsible for DNS, TLS certificates, credentials, firewal
                     Users / Web Browser
                             |
                             v
-                  KMail Web Interface
+                  Kmail Web Interface
                Blade / Tailwind / Alpine.js
                             |
                             v
@@ -235,14 +244,11 @@ The application separates HTTP controllers, application services, domain concept
 | Scheduler | Required for enabled scheduled or background workflows |
 | Writable paths | Laravel storage and cache paths |
 
-> [!WARNING]
-> The current installer checks for PHP 8.4.1 or newer, while `composer.json` still declares `^8.3`. Use PHP 8.4.1 or newer unless the project maintainers formally change and test the supported minimum.
-
 ### Hosting considerations
 
 Shared hosting may restrict long-running processes, cron frequency, filesystem permissions, PHP extensions, outbound connections, or web-server configuration.
 
-The web document root must point to KMail's `public/` directory, not the repository root.
+The web document root must point to Kmail's `public/` directory, not the repository root.
 
 ## Installation
 
@@ -298,13 +304,17 @@ Do not assume that every cPanel or DirectAdmin host uses the same hostname, port
 
 Scheduled delivery and background mailbox access depend on server-side configuration and must not be assumed active merely because related interfaces or database records exist.
 
+Enable background access in administrator settings, then explicitly authorize it in mailbox settings. Credentials are encrypted and expire after up to seven days. Schedule-send, delayed Undo Send, and snooze require an online scheduler.
+
 Configure Laravel's scheduler on supported workflows:
 
 ```cron
 * * * * * cd /path/to/kmail && php artisan schedule:run >> /dev/null 2>&1
 ```
 
-Monitor scheduler execution and failures. The server must also provide the required cache, database, and credential configuration.
+The scheduler processes due sends, wakes snoozed messages, and cleans expired attachments. Sent-copy recovery retries IMAP append without repeating SMTP submission; uncertain delivery requires review. Monitor execution and failures, and configure the required cache, database, and credential storage.
+
+Attachment scanning is optional and requires a configured ClamAV executable. Set `WEBMAIL_CLAMDSCAN` to its path and `WEBMAIL_REQUIRE_ATTACHMENT_SCAN=true` to reject uploads and sends that cannot be scanned cleanly.
 
 ## Production checklist
 
@@ -327,7 +337,7 @@ Monitor scheduler execution and failures. The server must also provide the requi
 
 ## Security
 
-Email applications handle highly sensitive data. Deploy KMail with a security-first operational model.
+Email applications handle highly sensitive data. Deploy Kmail with a security-first operational model.
 
 ### Security recommendations
 
@@ -350,26 +360,25 @@ Do not publish exploitable security details in a public issue. Contact the repos
 
 ## Testing
 
-The repository contains PHPUnit unit and feature tests and JavaScript tests. IMAP/SMTP integration tests require a configured integration environment.
+Run the PHP suite, JavaScript tests, and production build:
 
-> [!IMPORTANT]
-> A GitHub Actions CI workflow was not present in the inspected repository tree. This README therefore does not claim that automated GitHub Actions testing currently passes.
+```bash
+php artisan test --compact
+node --test tests/Js/*.test.js
+npm run build
+```
 
-Before a release, automate:
+Run real IMAP/SMTP integration checks against the disposable local mail fixture:
 
-- Composer dependency validation.
-- PHP syntax and formatting checks.
-- PHPUnit unit and feature tests.
-- JavaScript tests.
-- Vite production build.
-- Database migration tests.
-- Dedicated IMAP/SMTP integration tests.
-- Fresh-install verification.
-- Dependency security checks.
+```bash
+python3 tests/Fixtures/mail/run.py
+```
+
+The fixture uses Java/GreenMail with temporary local mailboxes and TLS certificates. It does not use production mailbox credentials. Browser interaction and accessibility testing remain separate checks.
 
 ## Versioning and downloads
 
-KMail's Composer manifest does not currently declare an application version. Use [GitHub Releases](https://github.com/Kellservers/kmail/releases) for published release versions and downloadable assets.
+Kmail's Composer manifest does not currently declare an application version. Use [GitHub Releases](https://github.com/Kellservers/kmail/releases) for published release versions and downloadable assets.
 
 Until a tagged release is published:
 
@@ -382,23 +391,19 @@ For reproducible deployments, use a published release tag or a specific commit r
 
 ## Roadmap
 
-Areas requiring further completion or verification include:
+Remaining work includes:
 
-- Installer protection and authorization hardening.
-- Consistent PHP platform requirements.
-- Attachment scanning enforcement.
-- Consistent server-side feature-flag enforcement.
-- Scheduled-delivery regression coverage.
-- Automated IMAP/SMTP integration testing.
-- Durable credential and background-feature capability checks.
-- Complete OAuth2 mailbox authentication lifecycle.
-- Fully verified undo-send behavior.
-- Snooze, filters, and vacation responder workflows.
-- Automated GitHub Actions.
-- Installation, upgrade, backup, and recovery documentation.
-- Browser, mobile, accessibility, and performance testing.
+- Advanced attachment-presence and exclusion search predicates.
+- Wider reconciliation of changes made by external mail clients.
+- Automatic remote draft synchronization and expanded conflict-recovery coverage.
+- Recovery for abandoned operations and legacy moves without recorded intent.
+- Filesystem-orphan cleanup and production scanning configuration.
+- Provider-specific spam training and verified alternate sender addresses.
+- Complete OAuth2 mailbox authentication lifecycle, filters, and vacation responders.
+- Browser, mobile, accessibility, and performance validation.
+- Automated GitHub Actions and versioned upgrade/recovery documentation.
 
-Features controlled by disabled flags or incomplete workflows should remain clearly identified as unavailable until implemented and verified.
+Cross-folder searches inspect up to 50 selectable folders. Bulk selections cover up to 1,000 physical messages and report that scope. All Mail fallback deduplicates Message-ID copies and finalizes its total as the cursor is scanned.
 
 ## Contributing
 
@@ -427,13 +432,13 @@ The current `composer.json` declares the project license as **MIT**.
 
 ## Acknowledgements
 
-KMail is built on the Laravel ecosystem and open-source packages. See `composer.json` and `package.json` for dependency lists and licenses.
+Kmail is built on the Laravel ecosystem and open-source packages. See `composer.json` and `package.json` for dependency lists and licenses.
 
 ---
 
 <div align="center">
 
-**KMail**<br>
+**Kmail**<br>
 Your mail. Your infrastructure. Your workspace.
 
 [GitHub Repository](https://github.com/Kellservers/kmail) · [Releases](https://github.com/Kellservers/kmail/releases) · [Issues](https://github.com/Kellservers/kmail/issues)
