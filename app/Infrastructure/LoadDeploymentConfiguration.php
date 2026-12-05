@@ -25,6 +25,10 @@ final class LoadDeploymentConfiguration
                 $config->set($key, $data[$field]);
             }
         }
+        if (($data['managed_by_admin'] ?? false) && array_key_exists('background_access', $data)) {
+            $config->set('features.background', (bool) $data['background_access']);
+            $config->set('webmail.credentials.persistent', (bool) $data['background_access']);
+        }
         $config->set('webmail.name', $config->get('app.name', 'Kmail'));
         if (isset($data['profiles']) && is_array($data['profiles'])) {
             $profiles = $data['profiles'];

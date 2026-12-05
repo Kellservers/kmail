@@ -18,13 +18,14 @@ class BackgroundAccessController extends Controller
         $resolve->handle($request->user('web'), $account);
         $credential = AccountCredential::query()->where('account_id', $account)->whereNull('revoked_at')->where('expires_at', '>', now())->latest()->first();
 
-        return response()->json(['data' => ['enabled' => $credential !== null, 'expires' => $credential?->expires_at?->toIso8601String(), 'worker_running' => Cache::has('kmail.scheduler.heartbeat')]]);
+        return response()->json(['data' => ['allowed' => config('features.background') === true && config('webmail.credentials.persistent') === true, 'enabled' => $credential !== null && config('features.background') === true && config('webmail.credentials.persistent') === true, 'expires' => $credential?->expires_at?->toIso8601String(), 'worker_running' => Cache::has('kmail.scheduler.heartbeat')]]);
     }
 
     public function update(Request $request, string $account, ResolveAccount $resolve, CredentialVault $vault): JsonResponse
     {
         $context = $resolve->handle($request->user('web'), $account);
         $data = $request->validate(['enabled' => ['required', 'boolean'], 'confirmed' => ['exclude_unless:enabled,true', 'required', 'accepted']]);
+        abort_if($data['enabled'] && (config('features.background') !== true || config('webmail.credentials.persistent') !== true), 403, 'Your administrator has disabled persistent background access.');
         $credential = $data['enabled'] ? $vault->get($context) : null;
         DB::transaction(function () use ($account, $credential): void {
             AccountCredential::query()->where('account_id', $account)->whereNull('revoked_at')->update(['revoked_at' => now()]);

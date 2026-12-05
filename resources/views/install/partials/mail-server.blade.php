@@ -160,6 +160,7 @@
         </div>
       </section>
 
+      @if($adminPanel ?? false)<input type="hidden" name="background_access" value="0"><label class="flex items-center gap-sm"><input type="checkbox" name="background_access" value="1" @checked(old('background_access', config('features.background') && config('webmail.credentials.persistent'))) class="rounded-sm"><span class="font-body text-body-sm">Allow scheduled sending and snooze with explicit user consent to encrypted background credentials</span></label>@endif
       @if($adminPanel ?? false)<label class="flex flex-col gap-xs"><span class="font-label text-label-md">Confirm administrator password</span><input name="current_password" type="password" required autocomplete="current-password" class="w-full px-md py-sm rounded bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant"></label>@endif
       <!-- Footer Navigation -->
       <footer class="flex flex-col sm:flex-row sm:items-center justify-between gap-sm pt-sm">

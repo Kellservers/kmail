@@ -14,6 +14,7 @@ final class ValidateDeployment
     public function handle(array $deployment): array
     {
         $data = Validator::make($deployment, [
+            'background_access' => ['sometimes', 'boolean'],
             'mail_preset' => ['sometimes', Rule::in(array_keys(config('mailpresets')))],
             'name' => ['required', 'string', 'max:80', 'regex:/^[^\r\n]+$/u'],
             'theme' => ['required', Rule::in(['system', 'light', 'dark'])],
@@ -50,7 +51,7 @@ final class ValidateDeployment
             throw new RuntimeException('Deployment configuration must be stored in an existing private directory outside the public document root.');
         }
 
-        return ['mail_preset' => $data['mail_preset'] ?? 'custom', 'name' => $data['name'], 'theme' => $data['theme'], 'max_attachment_bytes' => (int) $data['max_attachment_bytes'],
+        return [...(array_key_exists('background_access', $data) ? ['background_access' => $data['background_access']] : []), 'mail_preset' => $data['mail_preset'] ?? 'custom', 'name' => $data['name'], 'theme' => $data['theme'], 'max_attachment_bytes' => (int) $data['max_attachment_bytes'],
             'default_profile' => $data['default_profile'], 'profiles' => $profiles];
     }
 }
