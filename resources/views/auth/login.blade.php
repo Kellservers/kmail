@@ -63,6 +63,13 @@
 
           @unless($adminLogin)<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Your email connects only to this Kmail server’s configured mailbox service.</p>@endunless
 
+          @unless($adminLogin)
+          <label class="inline-flex items-center gap-sm font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+            <input type="checkbox" name="remember" value="1" @checked(old('remember')) class="rounded-sm border-light-outline-variant text-light-primary focus:ring-light-primary">
+            <span>Remember me for 30 days</span>
+          </label>
+          @endunless
+
           <!-- Sign In Button -->
           <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="submit" class="w-full mt-xs inline-flex items-center justify-center gap-sm px-lg py-sm rounded bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container hover:bg-light-primary dark:hover:bg-dark-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary">
             <span class="font-label text-label-lg" data-design-text-token="label-lg">Sign in</span>

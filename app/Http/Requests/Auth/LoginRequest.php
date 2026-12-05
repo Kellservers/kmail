@@ -34,6 +34,7 @@ class LoginRequest extends FormRequest
         return [
             'email' => ['bail', 'required', 'string', 'email', new MailboxDomain($profiles)],
             'password' => ['required', 'string'],
+            'remember' => ['sometimes', 'boolean'],
         ];
     }
 

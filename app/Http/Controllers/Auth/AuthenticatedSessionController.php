@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Auth;
 
+use App\Application\Identity\RememberMailbox;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use Illuminate\Http\RedirectResponse;
@@ -27,6 +28,12 @@ class AuthenticatedSessionController extends Controller
         $request->authenticate();
 
         $request->session()->regenerate();
+        $remember = app(RememberMailbox::class);
+        if ($request->boolean('remember')) {
+            $remember->remember($request);
+        } else {
+            $remember->forget($request);
+        }
 
         return redirect()->route('mail.inbox')->with('success', 'Signed in successfully.');
     }
@@ -36,6 +43,7 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
+        app(RememberMailbox::class)->forget($request);
         Auth::guard('web')->logout();
 
         $request->session()->forget('webmail');

@@ -6,6 +6,7 @@ use App\Exceptions\MailUnavailable;
 use App\Http\Middleware\AjaxFormResponse;
 use App\Http\Middleware\InstallationSession;
 use App\Http\Middleware\RedirectToInstallation;
+use App\Http\Middleware\RestoreRememberedMailbox;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -26,7 +27,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->redirectGuestsTo(fn (Request $request) => $request->is('admin', 'admin/*') ? route('admin.login') : route('mail.sign-in'));
         $middleware->redirectUsersTo(fn (Request $request) => $request->is('admin', 'admin/*') ? route('admin.settings.edit') : route('mail.inbox'));
         $middleware->trimStrings(except: ['db_password', 'admin_password', 'admin_password_confirmation']);
-        $middleware->web(prepend: [RedirectToInstallation::class, InstallationSession::class], append: [AjaxFormResponse::class]);
+        $middleware->web(prepend: [RedirectToInstallation::class, InstallationSession::class], append: [RestoreRememberedMailbox::class, AjaxFormResponse::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['db_password', 'admin_password', 'admin_password_confirmation']);
