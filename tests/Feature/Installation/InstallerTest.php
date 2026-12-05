@@ -63,6 +63,25 @@ class InstallerTest extends TestCase
         }
     }
 
+    public function test_review_renders_administrator_fields_inside_the_finalization_form(): void
+    {
+        $this->setupInstaller();
+        $this->withSession(['installation.requirements' => true, 'installation.database' => true]);
+        $this->post('/install/configure', $this->payload())->assertRedirect();
+
+        $response = $this->get('/install?step=6')->assertOk();
+
+        $response->assertSee('name="admin_name"', false)
+            ->assertSee('name="admin_email"', false)
+            ->assertSee('name="admin_password"', false)
+            ->assertSee('name="admin_password_confirmation"', false)
+            ->assertDontSee("@include('install.partials.administrator')", false);
+        $document = new \DOMDocument;
+        @$document->loadHTML($response->getContent());
+        $xpath = new \DOMXPath($document);
+        $this->assertSame(4, $xpath->query('//form[@action="'.route('install.finalize').'"]//input[starts-with(@name, "admin_")]')->length);
+    }
+
     public function test_configure_stores_only_validated_non_secret_deployment_fields(): void
     {
         $this->setupInstaller();
