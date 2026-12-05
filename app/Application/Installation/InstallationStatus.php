@@ -13,7 +13,10 @@ final class InstallationStatus
 
     public function installed(): bool
     {
-        return $this->files->isFile($this->config->get('webmail.setup.lock_path'));
+        $path = $this->config->get('webmail.setup.lock_path');
+        clearstatcache(true, $path);
+
+        return $this->files->isFile($path);
     }
 
     public function serverConfigured(): bool

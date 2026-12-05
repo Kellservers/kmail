@@ -11,9 +11,14 @@ use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 
 abstract class TestCase extends BaseTestCase
 {
+    private ?string $installationFixture = null;
+
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->installationFixture = tempnam(sys_get_temp_dir(), 'kmail-installed-');
+        config(['webmail.setup.lock_path' => $this->installationFixture]);
 
         // Default feature tests exercise an already configured mail-server deployment.
         // Installation tests explicitly remove or replace these profiles as needed.
@@ -27,6 +32,14 @@ abstract class TestCase extends BaseTestCase
                 'sieve' => null,
             ],
         ]);
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->installationFixture && is_file($this->installationFixture)) {
+            unlink($this->installationFixture);
+        }
+        parent::tearDown();
     }
 
     protected function acceptRemoteMailbox(string $email): void

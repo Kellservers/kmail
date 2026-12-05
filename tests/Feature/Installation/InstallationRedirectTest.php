@@ -80,4 +80,33 @@ class InstallationRedirectTest extends TestCase
         $this->post('/install/configure', [])->assertSessionHasErrors(['imap_host', 'smtp_host']);
         $this->assertFileDoesNotExist(config('webmail.setup.lock_path'));
     }
+
+    public function test_preconfigured_bundle_without_installation_lock_redirects_before_database_sessions(): void
+    {
+        Storage::fake('local');
+        config(['webmail.setup.lock_path' => Storage::disk('local')->path('fresh.lock'),
+            'session.driver' => 'database', 'database.default' => 'missing',
+            'database.connections.missing' => ['driver' => 'sqlite', 'database' => '/missing/kmail.sqlite']]);
+
+        $this->get('/')->assertRedirect(route('install.show'));
+        $this->get('/mail/sign-in')->assertRedirect(route('install.show'));
+        $this->get('/admin/login')->assertRedirect(route('install.show'));
+        $this->getJson('/mail/accounts/unknown/messages')->assertServiceUnavailable()->assertJsonPath('redirect', route('install.show'));
+        $this->get('/install')->assertOk()->assertSee('Welcome to Kmail');
+    }
+
+    public function test_removing_the_lock_forces_setup_even_when_mail_settings_are_valid(): void
+    {
+        $this->get('/mail/sign-in')->assertOk();
+        unlink(config('webmail.setup.lock_path'));
+
+        $this->get('/')->assertRedirect(route('install.show'));
+        $this->get('/mail/sign-in')->assertRedirect(route('install.show'));
+        $this->get('/mail/inbox')->assertRedirect(route('install.show'));
+        $this->get('/admin/login')->assertRedirect(route('install.show'));
+        $this->get('/design-system')->assertRedirect(route('install.show'));
+        $this->post('/mail/sign-in', [])->assertStatus(303)->assertRedirect(route('install.show'));
+        $this->getJson('/mail/accounts/unknown/messages')->assertServiceUnavailable()->assertJsonPath('redirect', route('install.show'));
+        $this->get('/install')->assertOk()->assertSee('Welcome to Kmail');
+    }
 }

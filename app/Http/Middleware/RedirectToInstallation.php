@@ -13,9 +13,13 @@ class RedirectToInstallation
 
     public function handle(Request $request, Closure $next): Response
     {
-        if ($request->is('install', 'install/*', 'admin', 'admin/*', 'design-system', 'design-system/*', 'mail/accounts', 'mail/accounts/*', 'api/*', '_boost/*')
-            || $request->expectsJson() || $this->installation->serverConfigured()) {
+        if ($request->is('install', 'install/*')
+            || ($this->installation->installed() && ($request->is('admin', 'admin/*') || $this->installation->serverConfigured()))) {
             return $next($request);
+        }
+        if ($request->expectsJson() || $request->is('api/*', 'mail/accounts', 'mail/accounts/*')) {
+            return response()->json(['message' => 'Complete Kmail installation before using the application.', 'redirect' => route('install.show')], 503)
+                ->header('Cache-Control', 'no-store, private');
         }
 
         return redirect()->route('install.show', status: $request->isMethod('GET') ? 302 : 303)
