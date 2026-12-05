@@ -12,26 +12,32 @@ export function mailComposer(config, dependencies = {}) {
     let recipientController;
     let saveTimer;
     let pendingSave;
+    const remoteKeys = new Map();
     let version = 0;
     let sendingKey;
     let sendingRequest = false;
     const makeEditor = dependencies.makeEditor || (options => new Editor(options));
     const requests = new Map();
     return {
+        references: [],
+        identities: [], identityId: '',
+        templates: [], selectedTemplate: '',
         recipientSuggestions: [],
         signatureText: config.signature || '', signatureHtml: config.signatureHtml || '',
         open: false, fullscreen: false, minimized: false, showCc: false, showBcc: false,
         to: '', cc: '', bcc: '', subject: '', html: '', text: '', draftId: null, revision: 0,
         status: 'Draft not saved', saving: false, dirty: false, conflict: false, sending: false, attachments: [], uploading: false,
+        syncingRemote: false, remoteConflict: false,
+        discarding: false, plainTextMode: false,
         scheduling: false, scheduledAt: '',
         mode: 'compose', replyReference: null, linkOpen: false, linkUrl: '', previousFocus: null, formatVersion: 0,
         init() {
             this.$nextTick(() => {
                 const mount = this.$refs.editor.querySelector('[data-editor-mount]');
                 editor = makeEditor({ element: mount, editable: true,
-                    extensions: mailEditorExtensions(),
+                    extensions: mailEditorExtensions({ inlineImages: true }),
                     content: '<p></p>',
-                    editorProps: { attributes: { class: 'km-mail-editor', tabindex: '0', role: 'textbox', 'aria-label': 'Message body', 'aria-multiline': 'true' } },
+                    editorProps: { transformPastedHTML: html => this.plainTextMode ? html.replace(/<[^>]*>/g, '') : html, attributes: { class: 'km-mail-editor', tabindex: '0', role: 'textbox', 'aria-label': 'Message body', 'aria-multiline': 'true' } },
                     onUpdate: ({ editor: current }) => { this.html = current.getHTML(); this.text = current.getJSON ? documentPlainText(current.getJSON()) : current.getText(); this.changed(); },
                     onSelectionUpdate: () => { this.formatVersion++; },
                     onTransaction: () => { this.formatVersion++; },
@@ -46,16 +52,17 @@ export function mailComposer(config, dependencies = {}) {
                 if (detail.draft.id !== this.draftId && this.dirty && !await this.save()) return;
                 clearTimeout(saveTimer);
                 const draft = detail.draft; const content = draft.content || {};
-                this.draftId = draft.id; this.revision = draft.revision; this.mode = content.mode || 'compose'; this.replyReference = content.reply_reference || null;
+                this.draftId = draft.id; this.revision = draft.revision; this.references = content.references || []; this.identityId = content.identity_id || ''; this.loadIdentities(); this.plainTextMode = Boolean(content.plain_text); this.mode = content.mode || 'compose'; this.replyReference = content.reply_reference || null;
                 this.to = content.to || ''; this.cc = content.cc || ''; this.bcc = content.bcc || ''; this.subject = content.subject || '';
                 this.html = content.html || ''; this.text = content.text || '';
                 editor?.commands.setContent(this.html || '<p></p>', { emitUpdate: false });
                 this.attachments = (draft.attachments || []).map(file => ({ ...file, clientId: file.id, state: 'uploaded', progress: 100 }));
+                if (!dependencies.makeEditor) this.hydrateInlineImages();
                 this.dirty = false; this.conflict = false; this.status = 'Draft saved'; this.showCc = !!this.cc; this.showBcc = !!this.bcc; sendingKey = undefined;
             }
             this.previousFocus = document.activeElement;
             if (!this.draftId && !this.dirty && !this.to && !this.subject) {
-                this.mode = detail.mode || 'compose'; this.replyReference = detail.reply_reference || null;
+                this.references = detail.references || []; this.mode = detail.mode || 'compose'; this.replyReference = detail.reply_reference || null;
                 if (['reply', 'reply-all'].includes(detail.mode)) {
                     this.to = detail.to || '';
                     this.subject = detail.subject ? `Re: ${detail.subject.replace(/^Re:\s*/i, '')}` : '';
@@ -93,8 +100,35 @@ export function mailComposer(config, dependencies = {}) {
             } catch (error) { if (error.name !== 'AbortError') this.recipientSuggestions = []; }
         },
         async prepareAccountSwitch(done) {
-            if (this.uploading || this.sending) { notify('warning', 'Wait for sending and uploads to finish before switching mailboxes.'); done(false); return; }
+            if (this.uploading || this.sending || this.syncingRemote) { notify('warning', 'Wait for sending, syncing and uploads to finish before switching mailboxes.'); done(false); return; }
             done(!this.dirty || await this.save());
+        },
+        async loadIdentities() { if (!config.identitiesUrl) return; try { const response = await fetch(config.identitiesUrl, { headers: { Accept: 'application/json' } }); if (response.ok) this.identities = (await response.json()).data; } catch {} },
+        insertIdentitySignature() { const identity = this.identities.find(item => item.id === this.identityId); if (!identity) return; const content = this.plainTextMode ? '<p>' + identity.signature_text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\n', '<br>') + '</p>' : identity.signature_html; if (content) editor?.chain().focus().insertContent(content).run(); },
+        async loadTemplates() { if (!config.templatesUrl) return; try { const response = await fetch(config.templatesUrl, { headers: { Accept: 'application/json' } }); if (response.ok) this.templates = (await response.json()).data; } catch {} },
+        async insertTemplate() {
+            if (!this.selectedTemplate || this.sending) return;
+            try { const response = await fetch(`${config.templatesUrl}/${this.selectedTemplate}`, { headers: { Accept: 'application/json' } }); if (!response.ok) throw new Error('Could not load this template.'); const template = (await response.json()).data; const content = this.plainTextMode ? '<p>' + template.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\n', '<br>') + '</p>' : template.html; editor?.chain().focus().insertContent(content).run(); this.selectedTemplate = ''; }
+            catch (error) { notify('error', error.message); }
+        },
+        hydrateInlineImages() {
+            if (!editor || !this.draftId) return;
+            const transaction = editor.state.tr;
+            editor.state.doc.descendants((node, position) => {
+                if (node.type.name !== 'mailImage') return;
+                const id = String(node.attrs.src || '').replace('cid:kmail-', '').replace('@kmail.local', '');
+                if (this.attachments.some(file => file.id === id)) transaction.setNodeMarkup(position, undefined, { ...node.attrs, preview: `${config.base}/${this.draftId}/attachments/${id}/preview` });
+            });
+            editor.view.dispatch(transaction);
+        },
+        async insertInlineImage(file) {
+            if (!file || this.sending || this.uploading) return;
+            if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) { notify('warning', 'Choose a PNG, JPEG, GIF or WebP image.'); return; }
+            const previous = new Set(this.attachments.map(item => item.id));
+            await this.addFiles([file]);
+            const attachment = this.attachments.filter(item => item.state === 'uploaded' && item.filename === file.name && !previous.has(item.id)).at(-1);
+            if (!attachment || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(attachment.mime_type)) return;
+            editor?.chain().focus().insertContent({ type: 'mailImage', attrs: { src: 'cid:kmail-' + attachment.id + '@kmail.local', alt: attachment.filename, preview: `${config.base}/${this.draftId}/attachments/${attachment.id}/preview` } }).run();
         },
         focusEditor() { if (editor && !editor.isFocused) editor.commands.focus(); },
         toggleFullscreen() { this.fullscreen = !this.fullscreen; this.minimized = false; this.$nextTick(() => editor?.commands.focus()); },
@@ -114,8 +148,9 @@ export function mailComposer(config, dependencies = {}) {
                 Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf,
             }, body: JSON.stringify(payload) });
             const result = response.headers.get('content-type')?.includes('application/json') ? await response.json() : {};
-            if (response.status === 409) this.conflict = true;
-            if (!response.ok) throw new Error(response.status === 409 ? 'This draft changed elsewhere. Keep this window open and copy your changes before reloading.'
+            const draftConflict = response.status === 409 && method === 'PATCH' && url === `${config.base}/${this.draftId}`;
+            if (draftConflict) this.conflict = true;
+            if (!response.ok) throw new Error(draftConflict ? 'This draft changed elsewhere. Keep this window open and copy your changes before reloading.'
                 : [401, 419].includes(response.status) ? 'Your session expired. Keep this draft open and sign in again.'
                     : Object.values(result.errors || {}).flat().map(error => typeof error === 'string' ? error : error.message).filter(Boolean).join('\n') || 'The request failed. Your draft remains in this editor.');
             return result;
@@ -130,7 +165,7 @@ export function mailComposer(config, dependencies = {}) {
             if (!config.account) { notify('error', 'No connected mailbox is available. Sign in again.'); return false; }
             if (!this.dirty && this.draftId) return true;
             const snapshot = version;
-            const payload = { mode: this.mode, reply_reference: this.replyReference, to: this.to, cc: this.cc, bcc: this.bcc, subject: this.subject, html: this.html, text: this.text, revision: this.revision };
+            const payload = { references: this.references, identity_id: this.identityId || null, plain_text: this.plainTextMode, mode: this.mode, reply_reference: this.replyReference, to: this.to, cc: this.cc, bcc: this.bcc, subject: this.subject, html: this.html, text: this.text, revision: this.revision };
             this.saving = true; this.status = 'Saving…';
             pendingSave = (async () => {
                 try {
@@ -183,6 +218,7 @@ export function mailComposer(config, dependencies = {}) {
             });
         },
         async removeAttachment(item) {
+            if (this.sending || this.discarding || this.syncingRemote) return;
             if (item.state === 'uploading' || item.state === 'removing') return;
             if (item.state === 'uploaded') {
                 item.state = 'removing';
@@ -190,9 +226,48 @@ export function mailComposer(config, dependencies = {}) {
                 catch (error) { item.state = 'uploaded'; notify('error', error.message); return; }
             }
             this.attachments = this.attachments.filter(attachment => attachment.id !== item.id);
+                if (editor?.state) {
+                    const positions = []; editor.state.doc.descendants((node, position) => { if (node.type.name === 'mailImage' && node.attrs.src === 'cid:kmail-' + item.id + '@kmail.local') positions.push([position, node.nodeSize]); });
+                    const transaction = editor.state.tr; for (const [position, size] of positions.reverse()) transaction.delete(position, position + size); if (positions.length) editor.view.dispatch(transaction);
+                }
+        },
+        async syncRemote(newCopy = false) {
+            if (this.syncingRemote || this.sending || this.uploading || this.discarding) return;
+            if (newCopy && !window.confirm('Save a new server draft and leave existing server copies untouched? Review the old copies to avoid duplicate drafts.')) return;
+            this.syncingRemote = true;
+            try {
+                if (!await this.save()) return;
+                const fingerprint = `${this.draftId}:${this.revision}:${this.attachments.map(item => item.id).sort().join(',')}:${newCopy}`;
+                if (!remoteKeys.has(fingerprint)) remoteKeys.set(fingerprint, crypto.randomUUID());
+                const response = await fetch(`${config.base}/${this.draftId}/sync`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ revision: this.revision, idempotency_key: remoteKeys.get(fingerprint), new_copy: newCopy, ...(newCopy ? { confirmed: true } : {}) }) });
+                const result = await response.json();
+                if (!response.ok) { this.remoteConflict = response.status === 409; throw new Error(result.errors?.[0]?.message || 'Server sync could not be confirmed. Your local draft remains saved.'); }
+                this.remoteConflict = false;
+                this.status = result.data.revision === this.revision ? 'Server draft synced' : 'Server copy saved; newer edits remain local';
+                notify(result.data.state === 'cleanup_pending' ? 'warning' : 'success', result.data.state === 'cleanup_pending' ? 'New server draft saved. The previous copy needs manual cleanup; do not resubmit it.' : 'Draft synced to the server.');
+            } catch (error) { notify('error', error.message); } finally { this.syncingRemote = false; }
+        },
+        async discardDraft() {
+            if (this.sending || this.uploading || this.syncingRemote || this.discarding || !window.confirm('Discard this draft and its attachments?')) return;
+            this.discarding = true; editor?.setEditable(false); clearTimeout(saveTimer);
+            try {
+                if (this.draftId || this.dirty) {
+                    if (!await this.save()) return;
+                    await this.request(`${config.base}/${this.draftId}`, 'DELETE', { revision: this.revision, confirmed: true });
+                }
+                this.resetComposer(); notify('success', 'Draft discarded.'); window.dispatchEvent(new CustomEvent('mail-sent'));
+            } catch (error) { notify('error', error.message); } finally { this.discarding = false; editor?.setEditable(true); }
+        },
+        togglePlainText() {
+            if (!this.plainTextMode && this.html && !window.confirm('Switch to plain text and remove formatting?')) return;
+            this.plainTextMode = !this.plainTextMode;
+            if (this.plainTextMode) {
+                const escaped = this.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\n', '<br>');
+                this.html = `<p>${escaped}</p>`; editor?.commands.setContent(this.html, { emitUpdate: false }); this.changed();
+            }
         },
         resetComposer() {
-            this.open = false; this.mode = 'compose'; this.replyReference = null; this.draftId = null; this.revision = 0; this.to = ''; this.cc = ''; this.bcc = ''; this.subject = ''; this.html = ''; this.text = ''; this.attachments = []; this.scheduling = false; this.scheduledAt = '';
+            this.remoteConflict = false; this.selectedTemplate = ''; this.open = false; this.mode = 'compose'; this.replyReference = null; this.draftId = null; this.revision = 0; this.to = ''; this.cc = ''; this.bcc = ''; this.subject = ''; this.html = ''; this.text = ''; this.attachments = []; this.scheduling = false; this.scheduledAt = ''; this.plainTextMode = false; this.identityId = ''; this.references = [];
             editor?.commands.setContent('<p></p>', { emitUpdate: false }); this.dirty = false; this.status = 'Draft not saved'; sendingKey = undefined;
         },
         async queueDraft(undo = false) {

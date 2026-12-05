@@ -1,5 +1,5 @@
 import { notify } from './notifications.js';
-import { createIcons, Star, LoaderCircle, Folder } from 'lucide';
+import { createIcons, Star, LoaderCircle, Folder, Paperclip } from 'lucide';
 import { quotedTextHtml } from './email-quotes.js';
 
 export const pendingInboxActions = {
@@ -32,6 +32,10 @@ export const pendingInboxActions = {
 };
 
 export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }, config = {}) {
+    let mobileQuery; let mobileQueryListener;
+    let notificationTimer;
+    let notificationController;
+    let firstNotificationPoll = true;
     let navigationController;
     let generation = 0;
     let listController;
@@ -44,35 +48,56 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
         page: initial.key, pageTitle: initial.title, pageHtml: initial.html, navigating: false,
         messages: initial.drafts || [], total: 0, pageNumber: 1, hasMore: false, loading: false, loadError: '', notice: '', reading: false, activeMessage: null,
         inboxUnread: 0, markingRead: false, moving: false, moveAction: '',
-        folders: [], loadingFolders: false, savingFolders: false, folderMapping: { sent: '', archive: '', spam: '', trash: '', 'all-mail': '' },
-        signatureText: initial.signature || '', signatureHtml: initial.signature_html || '', folderAction: '', newFolderName: '', newFolderParent: '',
+        folders: [], loadingFolders: false, savingFolders: false, folderMapping: { drafts: '', sent: '', archive: '', spam: '', trash: '', 'all-mail': '' },
+        sentFromName: initial.sent_from_name || '', signatureText: initial.signature || '', signatureHtml: initial.signature_html || '', folderAction: '', newFolderName: '', newFolderParent: '',
         recoveryMoves: [], loadingRecovery: false, checkingMove: null,
         quota: null, loadingQuota: false, quotaError: '',
-        labels: [], labelTitle: '', labelColor: '#3525CD', labelId: null, savingLabel: false, labelPicker: false, applyingLabel: false,
+        labels: [], labelTargets: [], labelTitle: '', labelColor: '#3525CD', labelId: null, savingLabel: false, labelPicker: false, applyingLabel: false,
         advancedOpen: false, advanced: { from: '', to: '', subject: '', text: '', after: '', before: '', larger: '', folder: '', unread: false, starred: false },
         showDetails: false, showHtml: false, loadingImages: false, downloadingPart: null, downloadProgress: null, printing: false,
         preferences: initial.preferences || { timezone: 'UTC', page_size: 25, keyboard: false, html: false }, savingPreferences: false, pageSize: 25,
         linkedAccounts: [], linkingAccount: false, switchingAccount: false, linkEmail: '', linkPassword: '', showLinkPassword: false,
         backgroundAccess: { enabled: false, worker_running: false }, backgroundBusy: false, queuedUndo: null, cancellingScheduled: false,
         recoveringDelivery: null,
-        sidebarOpen: true,
+        snoozeOpen: false, snoozeAt: '', snoozing: false, moveTarget: '',
+        notifications: [], notificationsOpen: false, notificationsError: '', acknowledging: false, polling: false, moreOpen: false,
+        templates: [], templateEditing: false, templateData: { id: null, title: '', text: '', html: '' },
+        identities: [], identityName: '', identityId: null, savingIdentity: false, identitySignature: null,
+        allSelection: null, selectingResults: false, bulkProgress: '',
+        threadMessages: [], threadNotice: '', threadOpen: false, loadingThread: false,
+        aggregateCursor: null, totalExact: true,
+        sidebarOpen: true, isMobile: false, mobileReaderOpen: false, mobileSearchOpen: false,
+        setMobileLayout(mobile) { this.isMobile = mobile; this.sidebarOpen = !mobile; },
+        closeMobileReader() { readGeneration++; readController?.abort(); this.mobileReaderOpen = false; this.activeMessage = null; this.reading = false; },
         accountOpen: false,
         selected: [],
         referenceIds: [],
         query: initial.search || '', searchTerm: initial.search || '',
         replyText: '',
+        get browserTitle() {
+            const count = this.page === 'inbox' ? `${Math.max(0, this.inboxUnread)} ` : '';
+            return `${count}${this.pageTitle || 'Inbox'}${config.address ? ` (${config.address})` : ''} — Kmail`;
+        },
         init() {
+            if (typeof window.matchMedia === 'function') {
+                mobileQuery = window.matchMedia('(max-width: 1023px)');
+                this.setMobileLayout(mobileQuery.matches);
+                mobileQueryListener = event => this.setMobileLayout(event.matches);
+                mobileQuery.addEventListener('change', mobileQueryListener);
+            }
             this.loadFolders();
             this.loadLabels();
+            this.pollNotifications();
             this.loadLinkedAccounts();
             this.loadQuota();
-            if (this.page === 'settings') { this.loadMoveRecovery(); this.loadBackgroundAccess(); }
+            if (this.page === 'settings') { this.loadMoveRecovery(); this.loadBackgroundAccess(); this.loadTemplates(); this.loadIdentities(); }
             if (this.page !== 'inbox') this.refreshUnread();
-            if (['drafts', 'outbox', 'scheduled', 'snoozed'].includes(this.page)) { this.messages = initial.drafts || []; this.total = this.messages.length; }
+            if (['outbox', 'scheduled', 'snoozed'].includes(this.page)) { this.messages = initial.drafts || []; this.total = this.messages.length; }
             else this.loadMessages();
         },
-        destroy() { navigationController?.abort(); listController?.abort(); readController?.abort(); },
+        destroy() { mobileQuery?.removeEventListener('change', mobileQueryListener); clearTimeout(notificationTimer); notificationController?.abort(); navigationController?.abort(); listController?.abort(); readController?.abort(); },
         async navigate(url, push = true) {
+            if (this.isMobile) { this.sidebarOpen = false; this.mobileReaderOpen = false; this.mobileSearchOpen = false; }
             const destination = new URL(url, window.location.origin);
             if (destination.origin !== window.location.origin) return;
             navigationController?.abort();
@@ -86,13 +111,14 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
                 if (current !== generation) return;
                 if (!result.page || typeof result.page.html !== 'string') throw new Error('Unexpected page response.');
                 listController?.abort(); readController?.abort(); readGeneration++; this.reading = false;
+                this.aggregateCursor = null;
                 this.searchTerm = destination.searchParams.get('q') || ''; this.query = this.searchTerm;
-                this.page = result.page.key; this.pageTitle = result.page.title; this.pageHtml = result.page.html;
-                if (this.page === 'settings') { this.loadMoveRecovery(); this.loadBackgroundAccess(); }
+                this.sentFromName = result.page.sent_from_name || ''; this.page = result.page.key; this.pageTitle = result.page.title; this.pageHtml = result.page.html;
+                if (this.page === 'settings') { this.loadMoveRecovery(); this.loadBackgroundAccess(); this.loadTemplates(); this.loadIdentities(); }
                 this.activeMessage = null; this.messages = []; this.loadError = ''; this.notice = ''; this.total = 0; this.pageNumber = 1;
-                if (['drafts', 'outbox', 'scheduled', 'snoozed'].includes(this.page)) { this.messages = result.page.drafts || []; this.total = this.messages.length; this.hasMore = false; } else this.loadMessages();
-                this.selected = []; this.accountOpen = false;
-                document.title = `${result.page.title} — Kmail`;
+                if (['outbox', 'scheduled', 'snoozed'].includes(this.page)) { this.messages = result.page.drafts || []; this.total = this.messages.length; this.hasMore = false; } else this.loadMessages();
+                this.selected = []; this.allSelection = null; this.labelTargets = []; this.labelPicker = false; this.accountOpen = false;
+                document.title = this.browserTitle;
                 if (push) window.history.pushState({ mailPage: this.page }, '', destination.pathname + destination.search);
                 this.$nextTick(() => this.$refs.pageContent?.querySelector('[data-page-heading]')?.focus());
             } catch (error) {
@@ -119,7 +145,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
         },
         messageDocument() {
             const dark = document.documentElement.classList.contains('dark');
-            const imagePolicy = this.activeMessage?.imagesAllowed ? 'https:' : "'none'";
+            const imagePolicy = this.activeMessage?.imagesAllowed ? 'https: data:' : 'data:';
             return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${imagePolicy}; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>body{font:15px/1.6 system-ui,sans-serif;overflow-wrap:anywhere;color:${dark ? '#e2e8f0' : '#172033'};background:${dark ? '#111827' : '#ffffff'}}blockquote{border-left:3px solid #cbd5e1;padding-left:16px;margin-left:0}img{max-width:100%;height:auto}a{color:#7264ef}</style></head><body>${this.activeMessage?.html || ''}</body></html>`;
         },
         async loadMessageImages() {
@@ -162,6 +188,9 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             finally { this.printing = false; }
         },
         searchMail() {
+            this.closeMobileReader(); this.mobileSearchOpen = false;
+            this.aggregateCursor = null;
+            this.allSelection = null;
             this.searchTerm = this.query.trim();
             this.activeMessage = null;
             const url = new URL(window.location.href);
@@ -218,6 +247,128 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
                 const result = await response.json(); if (!response.ok) throw new Error(result.errors?.[0]?.message || 'Recovery could not be confirmed. Refresh before trying again.');
                 notify('success', 'Delivery state: ' + result.data.state); await this.navigate(window.location.href, false);
             } catch (error) { notify('error', error.message); } finally { this.recoveringDelivery = null; }
+        },
+        async snoozeMessage() {
+            if (!this.activeMessage || this.snoozing) return;
+            const date = new Date(this.snoozeAt); if (!Number.isFinite(date.getTime()) || date <= new Date()) { notify('warning', 'Choose a future wake-up time.'); return; }
+            this.snoozing = true;
+            try {
+                const response = await fetch(`${config.base}/messages/${this.activeMessage.id}/snooze`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ wake_at: date.toISOString() }) });
+                if (!response.ok) throw new Error('Could not snooze mail. Check background access and processing in Settings; review interrupted moves if necessary.');
+                this.closeMobileReader(); this.snoozeOpen = false; this.aggregateCursor = null; await this.refreshUnread(); await this.loadMessages(this.pageNumber); notify('success', 'Message snoozed.');
+            } catch (error) { notify('error', error.message); } finally { this.snoozing = false; }
+        },
+        async wakeSnoozed(message) {
+            if (this.snoozing) return; this.snoozing = true;
+            try { const response = await fetch(`${config.base}/snoozed/${message.snooze_id}/wake`, { method: 'POST', headers: { Accept: 'application/json', 'X-CSRF-TOKEN': config.csrf } }); if (!response.ok) throw new Error('Could not restore this snoozed message. Review the interrupted move in Settings.'); await this.navigate(window.location.href, false); await this.refreshUnread(); notify('success', 'Message restored to its original folder.'); }
+            catch (error) { notify('error', error.message); } finally { this.snoozing = false; }
+        },
+        async pollNotifications() {
+            clearTimeout(notificationTimer);
+            if (!config.account || this.polling) return;
+            if (typeof document !== 'undefined' && document.hidden) { notificationTimer = setTimeout(() => this.pollNotifications(), 60000); return; }
+            this.polling = true; notificationController = new AbortController(); let stopped = false;
+            try {
+                const response = await fetch(`${config.base}/notifications/poll`, { method: 'POST', signal: notificationController.signal, headers: { Accept: 'application/json', 'X-CSRF-TOKEN': config.csrf } });
+                if ([401, 419].includes(response.status)) { stopped = true; throw new Error('Sign in again to refresh mailbox notifications.'); }
+                if (!response.ok) throw new Error('Could not refresh mailbox notifications.');
+                const result = await response.json(); const known = new Set(this.notifications.map(item => item.id));
+                const previousUnread = this.inboxUnread;
+                this.notifications = result.data.notifications; this.notificationsError = '';
+                if (!pendingReads.size) this.inboxUnread = Math.max(0, Number(result.data.unread) || 0);
+                if (!firstNotificationPoll) {
+                    const fresh = this.notifications.filter(item => !known.has(item.id) && !item.acknowledged);
+                    if (fresh.length) notify('info', fresh.length === 1 ? `New message from ${fresh[0].sender}` : `${fresh.length} new mail notifications.`);
+                    if (fresh.length && typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification('Kmail', { body: fresh.length === 1 ? fresh[0].subject : `${fresh.length} new messages` });
+                    if ((fresh.length || previousUnread !== this.inboxUnread) && this.page === 'inbox' && !this.selected.length && !this.reading && !this.moving && !pendingReads.size && !document.querySelector('[contenteditable="true"]:focus')) this.loadMessages(this.pageNumber);
+                }
+                firstNotificationPoll = false;
+            } catch (error) { if (error.name !== 'AbortError') this.notificationsError = error.message; }
+            finally { this.polling = false; if (!stopped && !notificationController.signal.aborted) notificationTimer = setTimeout(() => this.pollNotifications(), 60000); }
+        },
+        async acknowledgeNotifications(ids) {
+            if (!ids.length || this.acknowledging) return;
+            this.acknowledging = true;
+            try { const response = await fetch(`${config.base}/notifications/acknowledge`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ ids }) }); if (!response.ok) throw new Error('Could not acknowledge notifications.'); this.notifications = this.notifications.map(item => ids.includes(item.id) ? { ...item, acknowledged: true } : item); }
+            catch (error) { notify('error', error.message); } finally { this.acknowledging = false; }
+        },
+        async openNotification(item) { await this.acknowledgeNotifications([item.id]); this.notificationsOpen = false; await this.navigate('/mail/inbox'); await this.openMessage(item); },
+        async enableDesktopNotifications() { if (typeof Notification === 'undefined') { notify('info', 'Desktop notifications are unavailable in this browser.'); return; } const permission = await Notification.requestPermission(); notify('info', permission === 'granted' ? 'Desktop notifications enabled.' : 'Desktop notifications were not enabled.'); },
+        async markActiveUnread() {
+            if (!this.activeMessage) return;
+            const id = this.activeMessage.id;
+            if (pendingReads.has(id)) await pendingReads.get(id);
+            try { const response = await fetch(`${config.base}/messages/${id}/unread`, { method: 'POST', headers: { Accept: 'application/json', 'X-CSRF-TOKEN': config.csrf } }); if (!response.ok) throw new Error('Could not mark the message as unread.'); const result = await response.json(); locallyRead.delete(id); const row = this.messages.find(message => message.id === id); if (row) row.unread = true; if (this.activeMessage?.id === id) this.activeMessage.unread = true; this.inboxUnread = result.data.inbox_unread; notify('success', 'Message marked unread.'); }
+            catch (error) { notify('error', error.message); }
+        },
+        async toggleImportant() {
+            if (!this.activeMessage || this.activeMessage.flagging) return;
+            const message = this.activeMessage; const previous = Boolean(message.important); message.important = !previous; message.flagging = true;
+            try { const response = await fetch(`${config.base}/messages/${message.id}/important`, { method: 'PATCH', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ important: !previous }) }); if (!response.ok) throw new Error('This server could not update the Important flag.'); const row = this.messages.find(row => row.id === message.id); if (row) row.important = !previous; if (this.page === 'important' && previous) { this.messages = this.messages.filter(row => row.id !== message.id); if (this.activeMessage?.id === message.id) this.activeMessage = null; } notify('success', previous ? 'Important flag removed.' : 'Message marked important.'); }
+            catch (error) { message.important = previous; notify('error', error.message); } finally { message.flagging = false; }
+        },
+        async loadTemplates() { try { this.templates = (await this.api(`${config.base}/templates`)).data; } catch (error) { notify('error', error.message); } },
+        async editTemplate(template) {
+            this.templateEditing = false;
+            try { this.templateData = template ? (await this.api(`${config.base}/templates/${template.id}`)).data : { id: null, title: '', text: '', html: '' }; this.$nextTick(() => { this.templateEditing = true; }); }
+            catch (error) { notify('error', error.message); }
+        },
+        async deleteTemplate(template) {
+            if (!window.confirm(`Delete template "${template.title}"?`)) return;
+            try { const response = await fetch(`${config.base}/templates/${template.id}`, { method: 'DELETE', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ confirmed: true }) }); if (!response.ok) throw new Error('Could not delete template.'); await this.loadTemplates(); notify('success', 'Template deleted.'); }
+            catch (error) { notify('error', error.message); }
+        },
+        async loadIdentities() { try { this.identities = (await this.api(`${config.base}/identities`)).data; } catch (error) { notify('error', error.message); } },
+        async saveIdentity() {
+            if (this.savingIdentity) return; this.savingIdentity = true;
+            try { const response = await fetch(`${config.base}/identities${this.identityId ? '/' + this.identityId : ''}`, { method: this.identityId ? 'PATCH' : 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ name: this.identityName }) }); if (!response.ok) throw new Error('Could not save this sending name.'); this.identityName = ''; this.identityId = null; await this.loadIdentities(); notify('success', 'Sending identity saved.'); }
+            catch (error) { notify('error', error.message); } finally { this.savingIdentity = false; }
+        },
+        async disableIdentity(identity) {
+            if (!window.confirm(`Disable sending identity "${identity.name}"? Existing drafts using it must choose another identity.`)) return;
+            try { const response = await fetch(`${config.base}/identities/${identity.id}`, { method: 'DELETE', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ confirmed: true }) }); if (!response.ok) throw new Error('Could not disable this identity.'); await this.loadIdentities(); }
+            catch (error) { notify('error', error.message); }
+        },
+        async selectSearchResults() {
+            if (this.selectingResults) return; this.selectingResults = true;
+            try {
+                const response = await fetch(`${config.base}/selections`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ section: this.page, q: this.searchTerm }) });
+                if (!response.ok) throw new Error('Could not snapshot these search results. Refresh and try again.');
+                this.allSelection = (await response.json()).data; this.selected = this.messages.map(message => message.id);
+                notify('info', `${this.allSelection.count} messages selected from ${this.allSelection.total} matching physical messages. Selections expire after 20 minutes.`);
+            } catch (error) { notify('error', error.message); } finally { this.selectingResults = false; }
+        },
+        async runSelection(action, parameters = {}) {
+            if (!this.allSelection || this.moving) return;
+            const selection = this.allSelection;
+            if (action === 'delete' && !window.confirm(`Permanently delete ${selection.count} messages? This cannot be undone.`)) return;
+            this.moving = true; this.moveAction = action === 'read' ? 'Marking messages read…' : action === 'delete' ? 'Permanently deleting messages…' : action === 'label' ? (parameters.apply ? 'Applying label…' : 'Removing label…') : parameters.destination === 'archive' ? 'Archiving messages…' : parameters.destination === 'spam' ? 'Moving messages to Spam…' : 'Moving messages to Trash…';
+            let offset = 0; let success = 0; let failed = 0;
+            try {
+                while (offset < selection.count) {
+                    this.bulkProgress = `${offset} / ${selection.count}`;
+                    const response = await fetch(`${config.base}/selections/${selection.token}/batch`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ action, offset, ...parameters, ...(action === 'delete' ? { confirmed: true } : {}) }) });
+                    if (!response.ok) throw new Error('Bulk action stopped. Completed batches remain applied. Refresh and review before retrying.');
+                    const result = (await response.json()).data;
+                    for (const item of result.results) item.success ? success++ : failed++;
+                    if (result.next <= offset) throw new Error('The selection expired. Refresh before retrying.');
+                    offset = result.next; if (result.done) break;
+                }
+                if (success) notify('success', `${success} messages processed.`);
+                if (failed) notify('warning', `${failed} messages could not be confirmed. Review them before retrying.`);
+            } catch (error) { notify('error', error.message); }
+            finally { this.moving = false; this.bulkProgress = ''; this.allSelection = null; this.labelPicker = false; this.labelTargets = []; this.activeMessage = null; this.aggregateCursor = null; await this.refreshUnread(); await this.loadMessages(this.pageNumber); }
+        },
+        async loadConversation() {
+            if (!this.activeMessage || this.loadingThread) return; const id = this.activeMessage.id;
+            this.loadingThread = true;
+            try { const result = await this.api(`${config.base}/messages/${id}/conversation`); if (this.activeMessage?.id !== id) return; this.threadMessages = result.data.messages; this.threadNotice = result.data.notice; this.threadOpen = true; }
+            catch (error) { notify('error', error.message); } finally { this.loadingThread = false; }
+        },
+        async editRemoteDraft() {
+            if (!this.activeMessage) return;
+            try { const response = await fetch(`${config.base}/messages/${this.activeMessage.id}/draft`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ mode: 'remote-draft' }) }); if (!response.ok) throw new Error('Could not import this server message as a draft.'); window.dispatchEvent(new CustomEvent('open-composer', { detail: { draft: (await response.json()).data } })); }
+            catch (error) { notify('error', error.message); }
         },
         async loadLinkedAccounts() {
             if (!config.account) return;
@@ -276,7 +427,8 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             finally { this.savingLabel = false; }
         },
         async applyLabel(label, apply = true) {
-            const ids = this.selected.length ? [...this.selected] : this.activeMessage ? [this.activeMessage.id] : [];
+            if (this.allSelection && this.labelTargets === 'all') return this.runSelection('label', { label: label.id, apply });
+            const ids = this.labelTargets.length ? [...this.labelTargets] : this.selected.length ? [...this.selected] : this.activeMessage ? [this.activeMessage.id] : [];
             if (this.applyingLabel || !ids.length) return;
             this.applyingLabel = true;
             try {
@@ -379,8 +531,21 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             if (!response.ok) throw new Error([401, 419].includes(response.status) ? 'Your mailbox session expired. Sign in again.' : 'Could not load this mailbox item.');
             return response.json();
         },
+        async loadDrafts(page = 1) {
+            listController?.abort(); listController = new AbortController(); const current = ++listGeneration;
+            this.loading = true; this.loadError = '';
+            try {
+                const response = await fetch(`${config.base}/drafts?page=${page}&q=${encodeURIComponent(this.searchTerm)}`, { signal: listController.signal, headers: { Accept: 'application/json' } });
+                if (!response.ok) throw new Error('Could not load saved drafts.');
+                const result = await response.json(); if (current !== listGeneration || this.page !== 'drafts') return;
+                this.messages = result.data.messages; this.total = result.data.total; this.pageNumber = result.data.page; this.pageSize = 25; this.hasMore = result.data.has_more; this.notice = result.data.notice; this.selected = [];
+            } catch (error) { if (error.name !== 'AbortError') { this.loadError = error.message; notify('error', error.message); } }
+            finally { if (current === listGeneration) this.loading = false; }
+        },
         async loadMessages(page = 1) {
-            if (['contacts', 'settings', 'drafts'].includes(this.page)) return;
+            if (this.page === 'all-mail' && !this.aggregateCursor && page > 1) page = 1;
+            if (['contacts', 'settings'].includes(this.page)) return;
+            if (this.page === 'drafts') return this.loadDrafts(page);
             const supported = ['inbox', 'sent', 'archive', 'trash', 'spam', 'starred', 'important', 'clients', 'clients-aws', 'all-mail'];
             this.messages = []; this.total = 0; this.loadError = ''; this.notice = ''; this.hasMore = false;
             if (!supported.includes(this.page) && !this.page.startsWith('folder:') && !this.page.startsWith('label:')) { this.notice = 'This view is not connected to a server folder yet.'; this.loading = false; return; }
@@ -389,7 +554,8 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             const current = ++listGeneration; const section = this.page;
             this.loading = true;
             try {
-                const response = await fetch(`${config.base}/messages?section=${encodeURIComponent(section)}&page=${page}&q=${encodeURIComponent(this.searchTerm)}`, { credentials: 'same-origin', signal: listController.signal, headers: { Accept: 'application/json' } });
+                const response = await fetch(`${config.base}/messages?section=${encodeURIComponent(section)}&page=${page}&q=${encodeURIComponent(this.searchTerm)}${this.aggregateCursor ? '&cursor=' + encodeURIComponent(this.aggregateCursor) : ''}`, { credentials: 'same-origin', signal: listController.signal, headers: { Accept: 'application/json' } });
+                if (response.status === 409 && this.aggregateCursor && current === listGeneration && section === this.page) { this.aggregateCursor = null; return this.loadMessages(1); }
                 if (!response.ok) throw new Error(response.status === 401 ? 'Your mailbox session expired. Sign in again.' : 'Messages could not be loaded from the server. Try Refresh.');
                 const result = await response.json();
                 if (current !== listGeneration || section !== this.page) return;
@@ -397,11 +563,12 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
                 this.messages = result.data.messages.map(message => {
                     if (pendingReads.has(message.id)) return { ...message, unread: false };
                     locallyRead.delete(message.id); return message;
-                }); this.pageSize = result.data.page_size || 25; this.total = result.data.total; this.pageNumber = result.data.page; this.hasMore = result.data.has_more; this.notice = result.data.notice || ''; this.selected = [];
+                }); this.aggregateCursor = result.data.cursor || null; this.totalExact = result.data.total_is_exact !== false; this.pageSize = result.data.page_size || 25; this.total = result.data.total; this.pageNumber = result.data.page; this.hasMore = result.data.has_more; this.notice = result.data.notice || ''; this.selected = [];
             } catch (error) { if (error.name !== 'AbortError' && current === listGeneration && section === this.page) { this.loadError = error.message; notify('error', error.message); } }
             finally { if (current === listGeneration) this.loading = false; }
         },
-        async openMessage(message) {
+        async openMessage(message, keepThread = false) {
+            if (!keepThread) { this.threadMessages = []; this.threadOpen = false; }
             this.showDetails = false; this.showHtml = Boolean(this.preferences.html);
             if (message.delivery) { notify('info', 'Delivery state: ' + message.sender + '. Do not resend an uncertain delivery.'); return; }
             if (this.page === 'drafts') {
@@ -409,6 +576,8 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
                 catch (error) { notify('error', error.message); }
                 return;
             }
+            this.mobileReaderOpen = true;
+            if (this.isMobile) this.sidebarOpen = false;
             const readUpdate = message.unread ? this.markOpenedRead(message) : pendingReads.get(message.id);
             readController?.abort(); readController = new AbortController(); const current = ++readGeneration;
             this.reading = true; this.activeMessage = null;
@@ -418,12 +587,43 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
                 const result = await response.json();
                 if (current !== readGeneration) return;
                 this.activeMessage = { ...result.data, unread: locallyRead.has(message.id) ? false : result.data.unread };
+                const row = this.messages.find(item => item.id === message.id); if (row) row.has_attachments = Boolean(result.data.attachments?.length);
                 this.reading = false;
                 await readUpdate;
             } catch (error) { if (error.name !== 'AbortError') notify('error', error.message); }
             finally { if (current === readGeneration) this.reading = false; }
         },
-        async moveMessages(action, ids = this.selected) {
+        async discardSelectedDrafts(ids = null) {
+            if (this.moving) return;
+            const drafts = this.messages.filter(draft => (ids || this.selected).includes(draft.id));
+            if (!drafts.length || !window.confirm(`Discard ${drafts.length} draft${drafts.length === 1 ? '' : 's'} and their attachments? This cannot be undone.`)) return;
+            this.moving = true; this.moveAction = 'Deleting drafts…';
+            const deleted = []; const failures = [];
+            try {
+                for (const draft of drafts) {
+                    try {
+                        if (!Number.isInteger(draft.revision)) throw new Error('Refresh Drafts before deleting this draft.');
+                        const response = await fetch(`${config.base}/drafts/${draft.id}`, {
+                            method: 'DELETE', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf },
+                            body: JSON.stringify({ revision: draft.revision, confirmed: true }),
+                        });
+                        if (!response.ok) throw new Error(response.status === 409 ? 'A draft changed or is syncing. Refresh before deleting it.' : 'Could not delete this draft. Try again.');
+                        deleted.push(draft.id);
+                    } catch (error) { failures.push(error.message); }
+                }
+                if (this.page === 'drafts') {
+                    this.messages = this.messages.filter(draft => !deleted.includes(draft.id));
+                    this.selected = this.selected.filter(id => !deleted.includes(id));
+                    this.total = Math.max(0, this.total - deleted.length);
+                }
+                if (deleted.length) notify('success', `${deleted.length} draft${deleted.length === 1 ? '' : 's'} deleted.`);
+                if (failures.length) notify('error', `${failures.length} draft${failures.length === 1 ? '' : 's'} could not be deleted. ${failures[0]}`);
+            } finally { this.moving = false; this.moveAction = ''; }
+        },
+        async moveMessages(action, ids = null) {
+            if (this.page === 'drafts') return action === 'delete' ? this.discardSelectedDrafts(ids) : undefined;
+            if (!ids && this.allSelection) return this.runSelection(action === 'permanent-delete' ? 'delete' : 'move', action === 'permanent-delete' ? {} : { destination: action === 'delete' ? 'trash' : action === 'restore' ? 'inbox' : action });
+            ids ||= this.selected;
             if (this.moving || !ids.length) return;
             const permanent = action === 'permanent-delete';
             if (permanent && (this.page !== 'trash' || !window.confirm(`Permanently delete ${ids.length} message${ids.length === 1 ? '' : 's'}? This cannot be undone.`))) return;
@@ -458,7 +658,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
                     this.messages = this.messages.filter(message => !succeeded.includes(message.id));
                     this.selected = this.selected.filter(id => !succeeded.includes(id));
                     this.total = Math.max(0, this.total - succeeded.length);
-                    if (succeeded.includes(this.activeMessage?.id)) { readGeneration++; readController?.abort(); this.activeMessage = null; this.reading = false; }
+                    if (succeeded.includes(this.activeMessage?.id)) this.closeMobileReader();
                 }
                 await this.refreshUnread();
                 
@@ -467,6 +667,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             } finally { this.moving = false; this.moveAction = ''; }
         },
         async markSelectedRead() {
+            if (this.allSelection) return this.runSelection('read');
             if (this.markingRead) return;
             const unread = this.messages.filter(message => this.selected.includes(message.id) && message.unread && !message.delivery);
             if (!unread.length) { notify('info', 'No unread messages selected.'); return; }
@@ -478,7 +679,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             const id = message.id;
             if (pendingReads.has(id)) return pendingReads.get(id);
             if (locallyRead.has(id)) return Promise.resolve();
-            const affectsInbox = ['inbox', 'starred', 'important'].includes(this.page) || this.folders.some(folder => this.page === 'folder:' + folder.id && folder.path.toLowerCase() === 'inbox');
+            const affectsInbox = typeof message.in_inbox === 'boolean' ? message.in_inbox : ['inbox', 'starred', 'important'].includes(this.page) || this.folders.some(folder => this.page === 'folder:' + folder.id && folder.path.toLowerCase() === 'inbox');
             locallyRead.add(id); message.unread = false;
             if (this.activeMessage?.id === id) this.activeMessage.unread = false;
             if (affectsInbox) this.inboxUnread = Math.max(0, this.inboxUnread - 1);
@@ -510,6 +711,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             return settled;
         },
         mountSettings(element) { createIcons({ root: element, icons: { LoaderCircle }, attrs: { 'stroke-width': 1.75, 'aria-hidden': 'true' } }); },
+        mountAttachmentIcon(element) { createIcons({ root: element, icons: { Paperclip }, attrs: { 'stroke-width': 1.75, 'aria-hidden': 'true' } }); },
         mountFolder(element) { createIcons({ root: element, icons: { Folder }, attrs: { 'stroke-width': 1.75, 'aria-hidden': 'true' } }); },
         mountStar(element) { createIcons({ root: element, icons: { Star, LoaderCircle }, attrs: { 'stroke-width': 1.75, 'aria-hidden': 'true' } }); },
         async toggleStar(message) {
@@ -531,14 +733,20 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             finally { message.starring = false; }
         },
         messageBodyHtml() { return quotedTextHtml(this.activeMessage?.body || ''); },
-        composeFromMessage(mode) {
+        async composeFromMessage(mode) {
             if (!this.activeMessage) return;
             const message = this.activeMessage;
+            if (mode === 'forward') {
+                try { const response = await fetch(`${config.base}/messages/${message.id}/draft`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ mode: 'forward' }) }); if (!response.ok) throw new Error('Could not prepare the forward and original attachments.'); const result = await response.json(); window.dispatchEvent(new CustomEvent('open-composer', { detail: { draft: result.data } })); }
+                catch (error) { notify('error', error.message); }
+                return;
+            }
             const recipients = mode === 'reply-all' ? [...new Set([message.reply_to || message.address, ...(message.to || []), ...(message.cc || [])])].filter(address => address && address.toLowerCase() !== (config.address || '').toLowerCase()) : [message.reply_to || message.address];
-            window.dispatchEvent(new CustomEvent('open-composer', { detail: { mode, reply_reference: message.id, to: mode === 'forward' ? '' : recipients.join(', '), subject: message.subject, quote: message.body || '' } }));
+            window.dispatchEvent(new CustomEvent('open-composer', { detail: { mode, reply_reference: message.id, to: mode === 'forward' ? '' : recipients.join(', '), subject: message.subject, references: message.references || [], quote: message.body || '' } }));
         },
         onPopState() { this.navigate(window.location.href, false); },
         selectAll(checked) {
+            this.allSelection = null; this.labelTargets = [];
             this.selected = checked ? this.messages.map(message => message.id) : [];
         },
         closeAccount() {
@@ -558,17 +766,20 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             const action = control.dataset.inboxAction;
             if (action === 'sidebar') {
                 this.sidebarOpen = !this.sidebarOpen;
+                if (this.isMobile && this.sidebarOpen) this.$nextTick(() => this.$el.querySelector('#inbox-sidebar button, #inbox-sidebar a')?.focus());
             } else if (action === 'account') {
                 this.accountOpen = !this.accountOpen;
                 if (this.accountOpen) this.$nextTick(() => this.$refs.accountMenu.querySelector('button')?.focus());
             } else if (action === 'compose') {
+                if (this.isMobile) this.sidebarOpen = false;
                 window.dispatchEvent(new CustomEvent('open-composer', { detail: { mode: 'compose' } }));
             } else if (['reply', 'reply-all', 'forward'].includes(action)) {
                 this.composeFromMessage(action);
             } else if (action === 'refresh') {
+                this.aggregateCursor = null;
                 
                 if (this.page !== 'inbox') this.refreshUnread();
-                if (['drafts', 'outbox', 'scheduled', 'snoozed'].includes(this.page)) this.navigate(window.location.href, false); else this.loadMessages(this.pageNumber);
+                if (['outbox', 'scheduled', 'snoozed'].includes(this.page)) this.navigate(window.location.href, false); else this.loadMessages(this.pageNumber);
             } else if (['home', 'folder', 'label', 'contacts', 'settings'].includes(action)) {
                 const target = control.getAttribute('href') || '/mail/settings';
                 this.navigate(target);

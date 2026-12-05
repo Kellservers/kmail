@@ -8,7 +8,7 @@ function fixture(t) {
     let editable = true;
     let destroyed = false;
     const editor = { getHTML: () => '<p><strong>Regards</strong></p>', commands: { setContent(html) { loaded = html; }, focus() {} }, setEditable(value) { editable = value; }, destroy() { destroyed = true; } };
-    const state = signatureEditor({ url: '/mail/accounts/a/signature', csrf: 'token', text: 'Old signature' }, { makeEditor: config => { options = config; return editor; } });
+    const state = signatureEditor({ url: '/mail/accounts/a/signature', csrf: 'token', sentFromName: 'Customer support', text: 'Old signature' }, { makeEditor: config => { options = config; return editor; } });
     state.$nextTick = callback => callback();
     state.$refs = { editor: { querySelector: () => ({}) } };
     state.init();
@@ -28,6 +28,7 @@ test('signature editor updates rich and plain content and saves sanitized server
         assert.equal(url, '/mail/accounts/a/signature');
         assert.equal(request.method, 'PUT');
         assert.equal(request.headers['X-CSRF-TOKEN'], 'token');
+        assert.equal(JSON.parse(request.body).sent_from_name, 'Customer support');
         assert.equal(JSON.parse(request.body).html, '<p><strong>Regards</strong></p>');
         assert.equal(editable(), false);
         return { ok: true, json: async () => ({ data: { text: 'Regards', html: '<p><strong>Regards</strong></p>' } }) };

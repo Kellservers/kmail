@@ -8,6 +8,7 @@ export function signatureEditor(config, dependencies = {}) {
     let editor;
     const makeEditor = dependencies.makeEditor || (options => new Editor(options));
     return {
+        title: config.title || '', sentFromName: config.sentFromName || '',
         text: config.text || '', html: config.html || '', saving: false, linkOpen: false, linkUrl: '', formatVersion: 0,
         init() {
             this.$nextTick(() => {
@@ -29,15 +30,16 @@ export function signatureEditor(config, dependencies = {}) {
             if (this.saving) return;
             this.saving = true; editor?.setEditable(false);
             try {
-                const payload = { text: this.text, html: editor?.getHTML() || this.html };
+                const payload = { ...(Object.hasOwn(config, 'sentFromName') ? { sent_from_name: this.sentFromName } : {}), ...(config.identityId ? { identity_id: config.identityId } : {}), ...(config.kind === 'template' ? { title: this.title } : {}), text: this.text, html: editor?.getHTML() || this.html };
                 if (payload.text.length > 10000 || payload.html.length > 50000) throw new Error('Your signature is too long. Shorten it before saving.');
-                const response = await fetch(config.url, { method: 'PUT', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify(payload) });
+                const response = await fetch(config.url, { method: config.kind === 'template' ? (config.id ? 'PATCH' : 'POST') : 'PUT', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify(payload) });
                 const result = await response.json();
                 if (!response.ok) throw new Error(result.errors?.[0]?.message || 'Could not save signature.');
                 this.text = result.data.text; this.html = result.data.html;
+                if (Object.hasOwn(result.data, 'sent_from_name')) this.sentFromName = result.data.sent_from_name;
                 editor?.commands.setContent(this.html || '<p></p>', { emitUpdate: false });
-                window.dispatchEvent(new CustomEvent('signature-saved', { detail: result.data }));
-                notify('success', 'Signature saved.');
+                window.dispatchEvent(new CustomEvent(config.kind === 'template' ? 'template-saved' : 'signature-saved', { detail: result.data }));
+                notify('success', config.kind === 'template' ? 'Template saved.' : 'Signature saved.');
             } catch (error) { notify('error', error.message); }
             finally { this.saving = false; editor?.setEditable(true); }
         },

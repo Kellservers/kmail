@@ -303,3 +303,94 @@ test('mailbox refresh leaves the login quota snapshot unchanged', () => {
     assert.equal(messageLoads, 1);
     assert.equal(quotaLoads, 0);
 });
+
+test('deleting selected drafts uses draft revisions and retains conflicts without touching IMAP', async t => {
+    const state = inboxDesign({ key: 'drafts' }, { account: 'a', base: '/mail/accounts/a', csrf: 'token' });
+    state.messages = [{ id: 'one', revision: 3 }, { id: 'two', revision: 5 }, { id: 'three', revision: 1 }];
+    state.selected = ['one', 'two']; state.total = 3;
+    const previousWindow = globalThis.window;
+    t.after(() => { globalThis.window = previousWindow; });
+    globalThis.window = { confirm: () => true };
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        requests.push(url);
+        assert.equal(state.moveAction, 'Deleting drafts…');
+        assert.equal(options.method, 'DELETE');
+        assert.equal(options.headers['X-CSRF-TOKEN'], 'token');
+        assert.deepEqual(JSON.parse(options.body), { revision: url.endsWith('/one') ? 3 : 5, confirmed: true });
+        return { ok: url.endsWith('/one'), status: url.endsWith('/one') ? 200 : 409 };
+    });
+    await state.moveMessages('delete');
+    assert.deepEqual(requests, ['/mail/accounts/a/drafts/one', '/mail/accounts/a/drafts/two']);
+    assert.deepEqual(state.messages.map(draft => draft.id), ['two', 'three']);
+    assert.deepEqual(state.selected, ['two']);
+    assert.equal(state.total, 2);
+    assert.equal(state.moving, false);
+});
+
+test('cancelling draft deletion and message-only draft actions send no requests', async t => {
+    const state = inboxDesign({ key: 'drafts' }, { account: 'a', base: '/mail/accounts/a' });
+    state.messages = [{ id: 'one', revision: 1 }]; state.selected = ['one'];
+    const previousWindow = globalThis.window;
+    t.after(() => { globalThis.window = previousWindow; });
+    globalThis.window = { confirm: () => false };
+    t.mock.method(globalThis, 'fetch', () => { assert.fail('No request expected'); });
+    await state.moveMessages('delete');
+    await state.moveMessages('archive');
+    assert.equal(state.messages.length, 1);
+    assert.equal(state.moving, false);
+});
+
+
+test('browser title follows unread count, mailbox address and AJAX page changes', () => {
+    const state = inboxDesign({ key: 'inbox', title: 'Inbox' }, { address: 'support@gaffer.net' });
+    state.inboxUnread = 200;
+    assert.equal(state.browserTitle, '200 Inbox (support@gaffer.net) — Kmail');
+    state.inboxUnread = 199;
+    assert.equal(state.browserTitle, '199 Inbox (support@gaffer.net) — Kmail');
+    state.inboxUnread = 0;
+    assert.equal(state.browserTitle, '0 Inbox (support@gaffer.net) — Kmail');
+    state.page = 'sent'; state.pageTitle = 'Sent';
+    assert.equal(state.browserTitle, 'Sent (support@gaffer.net) — Kmail');
+});
+
+test('mobile layout collapses navigation and the reader back control cancels pending reads', async t => {
+    const state = inboxDesign({ key: 'inbox', title: 'Inbox' }, { base: '/mail/accounts/a' });
+    state.setMobileLayout(true);
+    assert.equal(state.sidebarOpen, false);
+    assert.equal(state.isMobile, true);
+    let complete;
+    t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { complete = resolve; }));
+    const pending = state.openMessage({ id: 'one', unread: false });
+    assert.equal(state.mobileReaderOpen, true);
+    assert.equal(state.reading, true);
+    state.closeMobileReader();
+    complete({ ok: true, json: async () => ({ data: { id: 'one', unread: false } }) });
+    await pending;
+    assert.equal(state.mobileReaderOpen, false);
+    assert.equal(state.activeMessage, null);
+    assert.equal(state.reading, false);
+    state.setMobileLayout(false);
+    assert.equal(state.sidebarOpen, true);
+    assert.equal(state.isMobile, false);
+});
+
+test('responsive breakpoint changes update navigation and detach on component destruction', t => {
+    const previousWindow = globalThis.window;
+    t.after(() => { globalThis.window = previousWindow; });
+    let listener; let detached = false;
+    globalThis.window = { matchMedia: query => {
+        assert.equal(query, '(max-width: 1023px)');
+        return { matches: true, addEventListener: (event, callback) => { listener = callback; }, removeEventListener: (event, callback) => { detached = callback === listener; } };
+    } };
+    const state = inboxDesign();
+    for (const method of ['loadFolders', 'loadLabels', 'pollNotifications', 'loadLinkedAccounts', 'loadQuota', 'loadMessages']) state[method] = () => {};
+    state.init();
+    assert.equal(state.isMobile, true);
+    assert.equal(state.sidebarOpen, false);
+    listener({ matches: false });
+    assert.equal(state.isMobile, false);
+    assert.equal(state.sidebarOpen, true);
+    state.destroy();
+    assert.equal(detached, true);
+});

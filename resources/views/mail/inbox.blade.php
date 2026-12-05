@@ -1,23 +1,24 @@
 @php
     $pageData = $pageData ?? ['key' => 'inbox', 'title' => 'Inbox', 'url' => route('mail.inbox'), 'html' => '', 'drafts' => []];
 @endphp
-<x-template-layout :title="$pageData['title']">
-<div data-inbox-design x-data="inboxDesign(@js($pageData), @js(['account' => session('webmail.account_id'), 'base' => session('webmail.account_id') ? url('/mail/accounts/'.session('webmail.account_id')) : null, 'address' => auth('web')->user()->email, 'folderUrl' => route('mail.folder', ['folder' => '__folder__']), 'csrf' => csrf_token()]))" @signature-saved.window="signatureText = $event.detail.text; signatureHtml = $event.detail.html || ''" @mail-queued.window="if ($event.detail.undo) queuedUndo = $event.detail.id" @popstate.window="onPopState()" @mail-sent.window="navigate(window.location.href, false)" @click="handleClick($event)" @keydown="handleKey($event)" @keydown.escape.window="if (accountOpen) closeAccount()" class="h-dvh overflow-hidden flex flex-col bg-light-background dark:bg-dark-background" data-stitch-vh="min-h-[1024px]===min-h-screen">
+<x-template-layout :title="$pageData['title'].' ('.auth('web')->user()->email.')'">
+<div data-inbox-design x-effect="document.title = browserTitle" x-data="inboxDesign(@js($pageData), @js(['account' => session('webmail.account_id'), 'base' => session('webmail.account_id') ? url('/mail/accounts/'.session('webmail.account_id')) : null, 'address' => auth('web')->user()->email, 'folderUrl' => route('mail.folder', ['folder' => '__folder__']), 'csrf' => csrf_token()]))" @signature-saved.window="if (!$event.detail.identity_id) { sentFromName = $event.detail.sent_from_name ?? sentFromName; signatureText = $event.detail.text; signatureHtml = $event.detail.html || ''; } else { identitySignature = null; loadIdentities(); }" @mail-queued.window="if ($event.detail.undo) queuedUndo = $event.detail.id" @template-saved.window="templateEditing = false; loadTemplates()" @popstate.window="onPopState()" @mail-sent.window="navigate(window.location.href, false)" @click="handleClick($event)" @keydown="handleKey($event)" @keydown.escape.window="if (accountOpen) closeAccount(); if (isMobile) sidebarOpen = false" class="h-dvh overflow-hidden flex flex-col bg-light-background dark:bg-dark-background" data-stitch-vh="min-h-[1024px]===min-h-screen">
 
     <!-- Persistent Top Navigation -->
-    <header class="h-[52px] shrink-0 bg-light-surface dark:bg-dark-surface border-b border-light-outline-variant dark:border-dark-outline-variant px-md flex items-center justify-between gap-md sticky top-0 z-30">
+    <header class="relative h-[52px] shrink-0 bg-light-surface dark:bg-dark-surface border-b border-light-outline-variant dark:border-dark-outline-variant px-sm sm:px-md flex items-center justify-between gap-sm lg:gap-md sticky top-0 z-30">
       <div class="flex items-center gap-md min-w-0">
-        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle sidebar" class="inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change" data-inbox-action="sidebar" :aria-expanded="sidebarOpen.toString()" aria-controls="inbox-sidebar">
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle sidebar" class="inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change" data-inbox-action="sidebar" x-ref="sidebarTrigger" :aria-expanded="sidebarOpen.toString()" aria-controls="inbox-sidebar">
           <i data-lucide="panel-left" class="w-4 h-4"></i>
         </button>
 
         <a href="{{ route('mail.inbox') }}" class="flex items-center gap-sm shrink-0" data-inbox-action="home" data-inbox-target="inbox" :aria-current="page === 'inbox' ? 'page' : null">
-          <x-kmail.logo />
+          <x-kmail.logo class="hidden lg:inline-flex" />
+          <span class="lg:hidden font-headline text-headline-md-mobile max-w-[100px] sm:max-w-[140px] truncate" x-text="pageTitle"></span>
         </a>
       </div>
 
       <!-- Global Email Search with Advanced Search Trigger -->
-      <div class="flex-1 max-w-xl">
+      <div x-cloak x-show="!isMobile || mobileSearchOpen" class="absolute top-full inset-x-0 p-sm bg-light-surface dark:bg-dark-surface lg:static lg:p-0 lg:flex-1 lg:min-w-0 lg:max-w-xl">
         <div class="relative flex items-center">
           <span aria-hidden="true" class="absolute left-md text-light-outline dark:text-dark-outline pointer-events-none flex items-center">
             <i data-lucide="search" class="w-4 h-4"></i>
@@ -31,53 +32,56 @@
 
       <!-- Global Toolbar Actions -->
       <div class="flex items-center gap-xs shrink-0">
+        <button type="button" @click="mobileSearchOpen = !mobileSearchOpen; if (mobileSearchOpen) $nextTick(() => $refs.search.focus())" :aria-expanded="mobileSearchOpen.toString()" aria-label="Search mail" class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant"><x-kmail.icon name="search" /></button>
         <!-- Storage Quota Indicator -->
         <div class="hidden lg:flex items-center gap-sm px-md py-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant mr-xs">
           <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true"></i>
           <span class="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums" data-design-text-token="label-md" x-text="quotaLabel" :title="quotaError || quota?.reason || 'Mailbox storage quota recorded at sign-in'"></span>
         </div>
 
-        <button type="button" aria-label="Refresh mailbox" class="inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors duration-state-change" data-inbox-action="refresh">
+        <button type="button" aria-label="Refresh mailbox" class="hidden lg:!inline-flex inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors duration-state-change" data-inbox-action="refresh">
           <i data-lucide="refresh-cw" class="w-4 h-4"></i>
         </button>
 
-        <button type="button" aria-label="Notifications" class="relative inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors duration-state-change" data-inbox-action="notifications">
+        <button type="button" aria-label="Notifications" class="relative inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors duration-state-change" @click="notificationsOpen = !notificationsOpen" :aria-expanded="notificationsOpen.toString()" :title="notificationsError || 'Mailbox notifications'">
           <i data-lucide="bell" class="w-4 h-4"></i>
-          <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-light-primary-container dark:bg-dark-primary"></span>
+          <span x-cloak x-show="notifications.some(item => !item.acknowledged)" data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-light-primary-container dark:bg-dark-primary"></span>
         </button>
 
-        <button type="button" aria-label="Toggle theme" class="inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors duration-state-change" data-theme-toggle data-single-theme-icon>
+        <button type="button" aria-label="Toggle theme" class="hidden lg:!inline-flex inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors duration-state-change" data-theme-toggle data-single-theme-icon>
           <i data-lucide="moon" class="w-4 h-4"></i>
         </button>
 
-        <button type="button" aria-label="Mailbox settings" class="inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors duration-state-change" data-inbox-action="settings">
+        <button type="button" aria-label="Mailbox settings" class="hidden lg:!inline-flex inline-flex items-center justify-center w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container transition-colors duration-state-change" data-inbox-action="settings">
           <i data-lucide="settings" class="w-4 h-4"></i>
         </button>
 
         <!-- Account Switching Dropdown Trigger -->
-        <button type="button" class="ml-xs flex items-center gap-sm pl-xs pr-sm py-xs rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low transition-colors duration-state-change" data-inbox-action="account" x-ref="accountTrigger" :aria-expanded="accountOpen.toString()" aria-controls="inbox-account-menu" aria-label="Mailbox account">
+        <button type="button" class="ml-xs flex items-center gap-0 lg:gap-sm pl-xs pr-xs lg:pr-sm py-xs rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low transition-colors duration-state-change" data-inbox-action="account" x-ref="accountTrigger" :aria-expanded="accountOpen.toString()" aria-controls="inbox-account-menu" aria-label="Mailbox account">
           <span class="w-6 h-6 rounded-full bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container font-label text-label-sm inline-flex items-center justify-center" data-design-text-token="label-sm">{{ strtoupper(substr(auth('web')->user()->email, 0, 2)) }}</span>
-          <span class="hidden md:inline font-label text-label-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-md">{{ auth('web')->user()->email }}</span>
-          <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-light-outline dark:text-dark-outline"></i>
+          <span class="hidden xl:inline max-w-[200px] truncate font-label text-label-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-md">{{ auth('web')->user()->email }}</span>
+          <i data-lucide="chevron-down" class="hidden lg:block w-3.5 h-3.5 text-light-outline dark:text-dark-outline"></i>
         </button>
       </div>
     </header>
 
     <section data-inbox-extension id="inbox-account-menu" x-ref="accountMenu" x-show="accountOpen" x-cloak
          @click.outside="if (!$event.target.closest('[data-inbox-action=account]')) accountOpen = false"
-         aria-label="Mailbox account" class="fixed right-md top-[56px] z-40 rounded-md bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant p-md shadow-md flex flex-col gap-md">
-      <span class="font-label text-label-md">{{ auth('web')->user()->email }}</span><template x-for="account in linkedAccounts" :key="account.id"><button type="button" @click="switchAccount(account)" :disabled="account.active || switchingAccount" class="km-button km-secondary" x-text="account.address + (account.active ? ' · Active' : '')"></button></template><a href="{{ route('mail.settings') }}" @click.prevent="navigate($el.href)" class="text-body-sm">Manage mailboxes</a>
+         aria-label="Mailbox account" class="fixed right-sm left-sm sm:left-auto sm:right-md top-[56px] z-40 rounded-md bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant p-md shadow-md flex flex-col gap-md">
+      <span class="font-label text-label-md break-all">{{ auth('web')->user()->email }}</span><button type="button" data-theme-toggle data-single-theme-icon aria-label="Toggle theme" class="lg:hidden km-button km-secondary"><x-kmail.icon name="moon" />Theme</button><template x-for="account in linkedAccounts" :key="account.id"><button type="button" @click="switchAccount(account)" :disabled="account.active || switchingAccount" class="km-button km-secondary" x-text="account.address + (account.active ? ' · Active' : '')"></button></template><a href="{{ route('mail.settings') }}" @click.prevent="navigate($el.href)" class="text-body-sm">Manage mailboxes</a>
       <form action="{{ route('mail.sign-out') }}" method="POST" x-data="ajaxForm()" @submit.prevent="submitForm($event)" :aria-busy="submitting">
         @csrf<x-kmail.button type="submit" variant="secondary">Log out</x-kmail.button>
       </form>
     </section>
 
 
+    <section x-cloak x-show="notificationsOpen" @click.outside="if (!$event.target.closest('[aria-label=Notifications]')) notificationsOpen = false" @keydown.escape.stop="notificationsOpen = false" aria-label="Mailbox notifications" class="fixed right-sm left-sm sm:left-auto sm:right-md top-[56px] z-40 rounded-md bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant p-md shadow-md flex flex-col gap-md max-h-[70dvh] overflow-y-auto max-w-md"><h2 class="font-title text-title-md">Notifications</h2><p x-show="notificationsError" class="text-body-sm" x-text="notificationsError"></p><p x-show="!notifications.length" class="text-body-sm">No new mail notifications.</p><template x-for="item in notifications" :key="item.id"><button type="button" @click="openNotification(item)" class="flex flex-col gap-xs text-left rounded p-sm hover:bg-light-surface-container dark:hover:bg-dark-surface-container" :class="item.acknowledged ? '' : 'font-bold'"><span class="text-title-sm" x-text="item.sender"></span><span class="text-body-sm" x-text="item.subject"></span></button></template><button type="button" @click="acknowledgeNotifications(notifications.filter(item => !item.acknowledged).map(item => item.id))" :disabled="acknowledging" class="km-button km-secondary" x-text="acknowledging ? 'Acknowledging notifications…' : 'Mark notifications read'"></button><button type="button" @click="enableDesktopNotifications()" class="km-button km-secondary">Enable desktop notifications</button></section>
     <!-- Main 3-Pane Workspace -->
     <div class="flex-1 min-h-0 flex min-w-0 overflow-hidden">
 
       <!-- Left Sidebar -->
-      <aside id="inbox-sidebar" x-show="sidebarOpen" class="w-[240px] shrink-0 min-h-0 overflow-hidden bg-light-surface-container-low dark:bg-dark-surface-container-low border-r border-light-outline-variant dark:border-dark-outline-variant flex flex-col justify-between p-md gap-lg" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <button x-cloak x-show="isMobile && sidebarOpen" type="button" @click="sidebarOpen = false; $refs.sidebarTrigger.focus()" aria-label="Close mailbox navigation" class="fixed inset-x-0 bottom-0 top-[52px] z-30 bg-black/40 lg:hidden"></button>
+      <aside id="inbox-sidebar" x-cloak x-show="sidebarOpen" :role="isMobile ? 'dialog' : 'complementary'" :aria-modal="isMobile && sidebarOpen ? 'true' : null" aria-label="Mailbox navigation" @keydown.tab="if (!isMobile) return; const items = [...$el.querySelectorAll('a[href], button:not([disabled]), input:not([disabled])')].filter(item => item.getClientRects().length); const first = items[0]; const last = items[items.length - 1]; if ($event.shiftKey &amp;&amp; $event.target === first) { $event.preventDefault(); last?.focus(); } else if (!$event.shiftKey &amp;&amp; $event.target === last) { $event.preventDefault(); first?.focus(); }" class="fixed left-0 top-[52px] bottom-0 z-40 lg:static lg:z-auto w-[280px] max-w-[calc(100vw-48px)] lg:w-[240px] shrink-0 min-h-0 overflow-hidden bg-light-surface-container-low dark:bg-dark-surface-container-low border-r border-light-outline-variant dark:border-dark-outline-variant flex flex-col justify-between p-md gap-lg" data-stitch-vh="min-h-[1024px]===min-h-screen">
           <!-- Prominent Compose Button -->
           <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="shrink-0 w-full inline-flex items-center justify-center gap-sm px-lg py-sm rounded bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container hover:bg-light-primary dark:hover:bg-dark-primary dark:hover:text-dark-on-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary" data-inbox-action="compose">
             <i data-lucide="square-pen" class="w-4 h-4" aria-hidden="true"></i>
@@ -184,7 +188,7 @@
             </div>
             <div class="flex flex-col gap-0.5">
               <span x-cloak x-show="loadingFolders" role="status" class="px-sm py-sm text-label-sm">Loading folders…</span>
-              <template x-for="folder in folders" :key="folder.id">
+              <template x-for="folder in folders.filter(item => item.subscribed !== false)" :key="folder.id">
                 <a :href="{{ Js::from(route('mail.folder', ['folder' => '__folder__'])) }}.replace('__folder__', folder.id)" @click.prevent="navigate($el.href)" class="flex items-center justify-between px-sm py-sm rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container" :style="{ paddingLeft: (8 + folder.depth * 16) + 'px' }" :aria-current="page === 'folder:' + folder.id ? 'page' : null" :class="page === 'folder:' + folder.id ? 'bg-light-primary-container/10 dark:bg-dark-primary/10' : ''">
                   <span class="flex items-center gap-sm"><span x-init="mountFolder($el)"><x-kmail.icon name="folder" /></span><span class="font-label text-label-md" x-text="folder.name"></span></span>
                 </a>
@@ -230,7 +234,8 @@
         </div>
       </aside>
 
-      <div x-cloak x-show="queuedUndo" role="status" class="fixed bottom-xl left-xl z-40 rounded-md bg-success-container text-on-success-container px-lg py-md shadow-md flex items-center gap-lg border border-light-outline-variant"><span class="font-body text-body-sm">Message queued; sending has not been confirmed.</span><button type="button" @click="updateScheduled(queuedUndo)" :disabled="cancellingScheduled" class="font-label text-label-md hover:underline" x-text="cancellingScheduled ? 'Cancelling delivery…' : 'Undo send'"></button><a href="{{ route('mail.scheduled') }}" @click.prevent="navigate($el.href)" class="font-label text-label-md">View schedule</a><button type="button" @click="queuedUndo = null" aria-label="Dismiss queued message">×</button></div>
+      <div x-cloak x-show="queuedUndo" role="status" class="fixed bottom-xl left-sm right-sm sm:left-xl sm:right-auto z-40 rounded-md bg-success-container text-on-success-container px-lg py-md shadow-md flex flex-wrap items-center gap-sm sm:gap-lg border border-light-outline-variant"><span class="font-body text-body-sm">Message queued; sending has not been confirmed.</span><button type="button" @click="updateScheduled(queuedUndo)" :disabled="cancellingScheduled" class="font-label text-label-md hover:underline" x-text="cancellingScheduled ? 'Cancelling delivery…' : 'Undo send'"></button><a href="{{ route('mail.scheduled') }}" @click.prevent="navigate($el.href)" class="font-label text-label-md">View schedule</a><button type="button" @click="queuedUndo = null" aria-label="Dismiss queued message">×</button></div>
+      <button x-cloak x-show="isMobile && !mobileReaderOpen && !['settings', 'contacts'].includes(page)" type="button" @click="sidebarOpen = false; $dispatch('open-composer', {mode: 'compose'})" class="fixed bottom-xl right-lg z-20 lg:hidden inline-flex items-center gap-sm px-lg py-md rounded bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container shadow-md hover:bg-light-primary dark:hover:bg-dark-primary"><x-kmail.icon name="square-pen" /><span>Compose</span></button>
       @include('mail.partials.advanced-search')
       @include('mail.partials.live-workspace')
 

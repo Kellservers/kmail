@@ -87,6 +87,7 @@ test('a stale revision stops automatic saves and retains the unsaved draft', asy
         calls++;
         return { ok: false, status: 409, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({}) };
     });
+    state.draftId = 'existing-draft'; state.revision = 1;
     state.text = 'Unsaved changes'; state.changed();
     assert.equal(await state.save(), false);
     assert.equal(state.conflict, true);

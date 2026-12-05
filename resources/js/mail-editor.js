@@ -1,10 +1,11 @@
 import StarterKit from '@tiptap/starter-kit';
 import { TextStyle, Color } from '@tiptap/extension-text-style';
 import TextAlign from '@tiptap/extension-text-align';
+import { MailImage } from './mail-image.js';
 import { notify } from './notifications.js';
 
-export function mailEditorExtensions() {
-    return [StarterKit.configure({ link: { openOnClick: false, protocols: ['https', 'http', 'mailto'] } }), TextStyle, Color, TextAlign.configure({ types: ['paragraph', 'heading'] })];
+export function mailEditorExtensions(options = {}) {
+    return [StarterKit.configure({ link: { openOnClick: false, protocols: ['https', 'http', 'mailto'] } }), TextStyle, Color, TextAlign.configure({ types: ['paragraph', 'heading'] }), ...(options.inlineImages ? [MailImage] : [])];
 }
 
 export function editorControls(getEditor) {
