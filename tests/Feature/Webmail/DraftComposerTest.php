@@ -3,12 +3,15 @@
 namespace Tests\Feature\Webmail;
 
 use App\Application\Identity\ServerIdentity;
+use App\Infrastructure\Mail\DraftSmtpTransport;
 use App\Models\Draft;
 use App\Models\MailAccount;
 use App\Models\PrivateAttachment;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Symfony\Component\Mime\Email;
 use Tests\TestCase;
 
 class DraftComposerTest extends TestCase
@@ -112,5 +115,21 @@ class DraftComposerTest extends TestCase
         libxml_use_internal_errors($previous);
         $xpath = new \DOMXPath($document);
         $this->assertSame(1, $xpath->query('//*[@x-ref="editor" and not(@x-ignore)]/*[@data-editor-mount and @x-ignore]')->length);
+    }
+
+    public function test_fresh_compose_saves_and_sends_without_reopening_the_draft(): void
+    {
+        $account = $this->mailbox();
+        $base = '/mail/accounts/'.$account->id.'/drafts';
+        $saved = $this->postJson($base, $this->content())->assertCreated();
+        $id = $saved->json('data.id');
+        $this->mock(DraftSmtpTransport::class)->shouldReceive('deliver')->once()
+            ->withArgs(fn ($context, Email $email): bool => $context->accountId === $account->id && $email->getTo()[0]->getAddress() === 'recipient@example.test' && $email->getTextBody() === 'Hello there')
+            ->andReturn(['state' => 'complete']);
+
+        $this->postJson($base.'/'.$id.'/send', ['revision' => $saved->json('data.revision'), 'idempotency_key' => (string) Str::uuid()])
+            ->assertOk()->assertJsonPath('data.state', 'complete');
+
+        $this->assertSame('sent', Draft::query()->findOrFail($id)->status);
     }
 }

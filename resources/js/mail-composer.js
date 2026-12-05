@@ -249,14 +249,14 @@ export function mailComposer(config, dependencies = {}) {
         },
         async discardDraft() {
             if (this.sending || this.uploading || this.syncingRemote || this.discarding || !window.confirm('Discard this draft and its attachments?')) return;
-            this.discarding = true; editor?.setEditable(false); clearTimeout(saveTimer);
+            this.discarding = true; editor?.setEditable(false, false); clearTimeout(saveTimer);
             try {
                 if (this.draftId || this.dirty) {
                     if (!await this.save()) return;
                     await this.request(`${config.base}/${this.draftId}`, 'DELETE', { revision: this.revision, confirmed: true });
                 }
                 this.resetComposer(); notify('success', 'Draft discarded.'); window.dispatchEvent(new CustomEvent('mail-sent'));
-            } catch (error) { notify('error', error.message); } finally { this.discarding = false; editor?.setEditable(true); }
+            } catch (error) { notify('error', error.message); } finally { this.discarding = false; editor?.setEditable(true, false); }
         },
         togglePlainText() {
             if (!this.plainTextMode && this.html && !window.confirm('Switch to plain text and remove formatting?')) return;
@@ -267,6 +267,7 @@ export function mailComposer(config, dependencies = {}) {
             }
         },
         resetComposer() {
+            clearTimeout(saveTimer);
             this.remoteConflict = false; this.selectedTemplate = ''; this.open = false; this.mode = 'compose'; this.replyReference = null; this.draftId = null; this.revision = 0; this.to = ''; this.cc = ''; this.bcc = ''; this.subject = ''; this.html = ''; this.text = ''; this.attachments = []; this.scheduling = false; this.scheduledAt = ''; this.plainTextMode = false; this.identityId = ''; this.references = [];
             editor?.commands.setContent('<p></p>', { emitUpdate: false }); this.dirty = false; this.status = 'Draft not saved'; sendingKey = undefined;
         },
@@ -274,7 +275,7 @@ export function mailComposer(config, dependencies = {}) {
             if (this.sending || this.uploading) return;
             const date = undo ? new Date(Date.now() + 10000) : new Date(this.scheduledAt);
             if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) { notify('warning', 'Choose a future send date and time.'); return; }
-            this.sending = true; editor?.setEditable(false);
+            this.sending = true; editor?.setEditable(false, false);
             try {
                 if (!await this.save()) return;
                 sendingKey ||= crypto.randomUUID();
@@ -284,11 +285,11 @@ export function mailComposer(config, dependencies = {}) {
                 notify('success', 'Message queued. It has not been sent yet.');
                 window.dispatchEvent(new CustomEvent('mail-queued', { detail: { id, undo } })); window.dispatchEvent(new CustomEvent('mail-sent'));
             } catch (error) { notify('error', error.message); }
-            finally { this.sending = false; editor?.setEditable(true); }
+            finally { this.sending = false; editor?.setEditable(true, false); }
         },
         async send() {
             if (sendingRequest || this.sending || this.uploading) return;
-            sendingRequest = true; this.sending = true; editor?.setEditable(false);
+            sendingRequest = true; this.sending = true; editor?.setEditable(false, false);
             try {
                 if (!await this.save()) return;
                 sendingKey ||= crypto.randomUUID();
@@ -296,13 +297,14 @@ export function mailComposer(config, dependencies = {}) {
                 const result = await response.json();
                 if (!response.ok) {
                     if (result.data?.state === 'failed') sendingKey = undefined;
-                    notify('error', result.message || 'Sending failed. Your draft has been preserved.'); return;
+                    const details = Object.values(result.errors || {}).flat().map(error => typeof error === 'string' ? error : error.message).filter(Boolean).join(' ');
+                    notify('error', result.message || details || 'Sending failed. Your draft has been preserved.'); return;
                 }
                 notify(result.data.state === 'sent_copy_pending' ? 'warning' : 'success', result.message);
                 this.resetComposer();
                 window.dispatchEvent(new CustomEvent('mail-sent'));
             } catch { notify('error', 'Delivery could not be confirmed. Keep this draft and check Sent before retrying.'); }
-            finally { sendingRequest = false; this.sending = false; editor?.setEditable(true); }
+            finally { sendingRequest = false; this.sending = false; editor?.setEditable(true, false); }
         },
         size: composerSize,
         unavailable(feature) { notify('info', `${feature} is not connected yet. Your draft has not been sent.`); },

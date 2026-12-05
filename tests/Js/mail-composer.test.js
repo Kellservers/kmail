@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mailComposer, composerSize } from '../../resources/js/mail-composer.js';
 
-function fixture(t) {
+function fixture(t, emitEditableUpdates = false) {
     const previous = globalThis.document;
     globalThis.document = { activeElement: { focus() {} } };
     t.after(() => { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; });
@@ -12,7 +12,7 @@ function fixture(t) {
     const focusPositions = [];
     let loadedHtml;
     let editable = true;
-    const editor = { commands: { focus(position) { focusCount++; focusPositions.push(position); }, setContent(html) { loadedHtml = html; } }, setEditable(value) { editable = value; }, destroy() {} };
+    const editor = { commands: { focus(position) { focusCount++; focusPositions.push(position); }, setContent(html) { loadedHtml = html; } }, setEditable(value, emitUpdate = true) { editable = value; if (emitEditableUpdates && emitUpdate) options.onUpdate({ editor: { getHTML: () => loadedHtml || '<p></p>', getText: () => '' } }); }, destroy() {} };
     const state = mailComposer({ account: 'account', base: '/mail/accounts/account/drafts', csrf: 'token', maxBytes: 1024 }, {
         makeEditor: input => { instances++; options = input; return editor; },
     });
@@ -216,4 +216,39 @@ test('saved rich signature formatting is inserted above the reply quote', async 
     await state.openComposer({ mode: 'reply', quote: 'Original' });
     assert.ok(state.html.includes('<strong>Regards</strong>'));
     assert.ok(state.html.indexOf('<strong>Regards</strong>') < state.html.indexOf('<blockquote>'));
+});
+
+test('a freshly composed message saves once and sends without reopening Drafts', async t => {
+    const { state } = fixture(t);
+    const previousWindow = globalThis.window;
+    globalThis.window = { dispatchEvent() {} };
+    t.after(() => { globalThis.window = previousWindow; });
+    state.open = true; state.to = 'recipient@example.test'; state.subject = 'New message'; state.text = 'Fresh body'; state.changed();
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        calls.push(url);
+        if (url.endsWith('/send')) {
+            assert.deepEqual(JSON.parse(options.body).revision, 1);
+            return { ok: true, json: async () => ({ data: { state: 'complete' }, message: 'Message sent.' }) };
+        }
+        assert.equal(JSON.parse(options.body).text, 'Fresh body');
+        return { ok: true, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ data: { id: 'fresh', revision: 1 } }) };
+    });
+    await state.send();
+    assert.deepEqual(calls, ['/mail/accounts/account/drafts', '/mail/accounts/account/drafts/fresh/send']);
+    assert.equal(state.open, false);
+});
+
+
+test('editor locking during send never dirties the cleared composer or queues another draft', async t => {
+    const { state } = fixture(t, true);
+    const previousWindow = globalThis.window;
+    globalThis.window = { dispatchEvent() {} };
+    t.after(() => { globalThis.window = previousWindow; });
+    state.draftId = 'ready'; state.revision = 1; state.dirty = false; state.open = true;
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: true, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ data: { id: 'ready', revision: 2, state: 'complete' }, message: 'Sent' }) }));
+    await state.send();
+    assert.equal(state.open, false);
+    assert.equal(state.dirty, false);
+    assert.equal(state.draftId, null);
 });

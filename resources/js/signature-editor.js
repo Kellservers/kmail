@@ -28,7 +28,7 @@ export function signatureEditor(config, dependencies = {}) {
         ...editorControls(() => editor),
         async saveSignature() {
             if (this.saving) return;
-            this.saving = true; editor?.setEditable(false);
+            this.saving = true; editor?.setEditable(false, false);
             try {
                 const payload = { ...(Object.hasOwn(config, 'sentFromName') ? { sent_from_name: this.sentFromName } : {}), ...(config.identityId ? { identity_id: config.identityId } : {}), ...(config.kind === 'template' ? { title: this.title } : {}), text: this.text, html: editor?.getHTML() || this.html };
                 if (payload.text.length > 10000 || payload.html.length > 50000) throw new Error('Your signature is too long. Shorten it before saving.');
@@ -41,7 +41,7 @@ export function signatureEditor(config, dependencies = {}) {
                 window.dispatchEvent(new CustomEvent(config.kind === 'template' ? 'template-saved' : 'signature-saved', { detail: result.data }));
                 notify('success', config.kind === 'template' ? 'Template saved.' : 'Signature saved.');
             } catch (error) { notify('error', error.message); }
-            finally { this.saving = false; editor?.setEditable(true); }
+            finally { this.saving = false; editor?.setEditable(true, false); }
         },
     };
 }
