@@ -132,4 +132,21 @@ class DraftComposerTest extends TestCase
 
         $this->assertSame('sent', Draft::query()->findOrFail($id)->status);
     }
+
+    public function test_draft_pages_show_most_recently_updated_first(): void
+    {
+        $account = $this->mailbox();
+        $drafts = [];
+        for ($index = 0; $index < 27; $index++) {
+            $drafts[] = $account->drafts()->create(['revision' => 1, 'content' => ['subject' => 'Draft '.$index], 'updated_at' => now()]);
+            $drafts[$index]->forceFill(['updated_at' => now()->subMinutes(27 - $index)])->saveQuietly();
+        }
+
+        $first = $this->getJson('/mail/accounts/'.$account->id.'/drafts')->assertOk()->json('data.messages');
+        $second = $this->getJson('/mail/accounts/'.$account->id.'/drafts?page=2')->assertOk()->json('data.messages');
+
+        $this->assertSame($drafts[26]->id, $first[0]['id']);
+        $this->assertSame($drafts[2]->id, $first[24]['id']);
+        $this->assertSame([$drafts[1]->id, $drafts[0]->id], array_column($second, 'id'));
+    }
 }

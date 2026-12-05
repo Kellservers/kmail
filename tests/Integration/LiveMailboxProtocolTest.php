@@ -232,6 +232,27 @@ class LiveMailboxProtocolTest extends TestCase
         $this->assertNotEmpty($allMail['cursor']);
         $this->assertCount(1, array_filter($allMail['messages'], fn (array $row): bool => $row['subject'] === $scheduledSubject));
         $this->assertSame($allMail['messages'], $mailbox->listing($context, 'all-mail', 1, '', $allMail['cursor'])['messages']);
+        $client->connect();
+        $orderedSubjects = [];
+        for ($index = 0; $index < 28; $index++) {
+            $orderedSubject = 'Ordering '.Str::uuid();
+            $orderedSubjects[] = $orderedSubject;
+            $orderedEmail = (new Email)->from('sender@localhost')->to('fixture@localhost')->subject($orderedSubject)->text('Ordering test')->date(new \DateTimeImmutable('2027-01-01 +'.$index.' minutes'));
+            $orderedEmail->getHeaders()->addIdHeader('Message-ID', Str::uuid().'@localhost');
+            $client->getFolderByPath('INBOX')->appendMessage($orderedEmail->toString(), ['\\Flagged']);
+        }
+        $client->disconnect();
+        $firstOrdered = $mailbox->listing($context, 'inbox', 1);
+        $secondOrdered = $mailbox->listing($context, 'inbox', 2);
+        $this->assertSame($orderedSubjects[27], $firstOrdered['messages'][0]['subject']);
+        $this->assertSame($orderedSubjects[3], $firstOrdered['messages'][24]['subject']);
+        $this->assertSame($orderedSubjects[2], $secondOrdered['messages'][0]['subject']);
+        $starredOrdered = $mailbox->listing($context, 'starred', 1);
+        $this->assertSame($orderedSubjects[27], $starredOrdered['messages'][0]['subject']);
+        $orderedAll = $mailbox->listing($context, 'all-mail');
+        $this->assertSame($orderedSubjects[27], $orderedAll['messages'][0]['subject']);
+        $orderedAllSecond = $mailbox->listing($context, 'all-mail', 2, '', $orderedAll['cursor']);
+        $this->assertSame($orderedSubjects[2], $orderedAllSecond['messages'][0]['subject']);
         $snoozeService = app(SnoozeMailbox::class);
         $snoozed = $snoozeService->sleep($context, $mimeMessage['id'], now()->subMinute(), $mailbox);
         $this->assertSame('sleeping', $snoozed->state);

@@ -24,7 +24,7 @@ class DraftController extends Controller
         $messages = [];
         $total = 0;
         $scanned = 0;
-        foreach (Draft::query()->where('account_id', $account)->where('status', 'editing')->orderBy('id')->lazyById(25) as $draft) {
+        foreach (Draft::query()->where('account_id', $account)->where('status', 'editing')->orderByDesc('updated_at')->orderByDesc('id')->lazy(25) as $draft) {
             if (++$scanned > 10000) {
                 break;
             }

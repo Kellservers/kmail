@@ -58,7 +58,7 @@ final class ProtocolProbe
 
     public function imap(ServerEndpoint $endpoint, string $username, #[\SensitiveParameter] Credential $credential): Client
     {
-        $manager = new ClientManager(['options' => ['debug' => false, 'fetch' => IMAP::FT_PEEK, 'sequence' => IMAP::ST_UID, 'fetch_body' => false]]);
+        $manager = new ClientManager(['options' => ['message_key' => 'uid', 'debug' => false, 'fetch' => IMAP::FT_PEEK, 'sequence' => IMAP::ST_UID, 'fetch_body' => false]]);
 
         return $manager->make([
             'host' => $endpoint->host, 'port' => $endpoint->port, 'protocol' => 'imap',

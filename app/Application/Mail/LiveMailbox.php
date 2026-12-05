@@ -309,7 +309,7 @@ class LiveMailbox
             if (str_starts_with($section, 'label:')) {
                 abort_unless($criteria === [], 422, 'Search is currently supported in server folders; select a folder first.');
                 $label = Label::query()->where('account_id', $account->accountId)->whereKey(substr($section, 6))->firstOrFail();
-                $references = MessageReference::query()->where('account_id', $account->accountId)->where('resolution_state', 'resolved')->whereHas('labels', fn ($query) => $query->where('labels.id', $label->id))->with('folder')->latest()->paginate($pageSize, ['*'], 'page', $page);
+                $references = MessageReference::query()->where('account_id', $account->accountId)->where('resolution_state', 'resolved')->whereHas('labels', fn ($query) => $query->where('labels.id', $label->id))->with('folder')->get();
                 $messages = [];
                 foreach ($references as $reference) {
                     $remote = $client->getFolderByPath($reference->folder->remote_path);
@@ -324,7 +324,10 @@ class LiveMailbox
                     $messages[] = ['id' => $reference->id, ...$this->metadata($message)];
                 }
 
-                return ['messages' => $this->attachmentIndicators($messages), 'total' => $references->total(), 'page' => $page, 'page_size' => $pageSize, 'has_more' => $references->hasMorePages(), 'notice' => 'Local Kmail label. Stale or deleted server messages are omitted.'];
+                usort($messages, fn (array $first, array $second): int => (strtotime($second['date_iso'] ?? '') ?: 0) <=> (strtotime($first['date_iso'] ?? '') ?: 0));
+                $total = count($messages);
+
+                return ['messages' => $this->attachmentIndicators(array_slice($messages, ($page - 1) * $pageSize, $pageSize)), 'total' => $total, 'page' => $page, 'page_size' => $pageSize, 'has_more' => $total > $page * $pageSize, 'notice' => 'Local Kmail label. Newest first; stale or deleted server messages are omitted.'];
             }
             if (str_starts_with($section, 'folder:')) {
                 $localFolder = MailFolder::query()->where('account_id', $account->accountId)->whereKey(substr($section, 7))->firstOrFail();
@@ -349,7 +352,7 @@ class LiveMailbox
             app(MailSearch::class)->apply($query, $criteria);
             $results = $query->paginate($pageSize, $page);
             $messages = [];
-            foreach ($results->items() as $message) {
+            foreach (collect($results->items())->sortByDesc(fn (Message $message): int => (int) $message->getUid()) as $message) {
                 $reference = MessageReference::query()->where('account_id', $account->accountId)->where('folder_id', $local->id)->firstOrNew(['uidvalidity' => $validity, 'uid' => (int) $message->getUid()]);
                 if (! $reference->exists) {
                     $reference->account_id = $account->accountId;
