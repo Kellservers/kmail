@@ -7,6 +7,8 @@ use App\Domain\Delivery\DeliveryState;
 use App\Domain\Identity\AccountContext;
 use App\Infrastructure\Mail\DraftSmtpTransport;
 use App\Models\Draft;
+use App\Models\MailAccount;
+use App\Models\MailIdentity;
 use App\Models\MessageReference;
 use App\Models\OutboundMessage;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +18,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\Mime\Address;
 use Symfony\Component\Mime\Email;
+use Symfony\Component\Mime\Part\DataPart;
 use Throwable;
 
 class SendDraft
@@ -40,9 +43,13 @@ class SendDraft
             }
             Validator::make($addresses, ['to' => ['required', 'array', 'min:1', 'max:100'], 'to.*' => ['required', 'email', 'max:254'],
                 'cc' => ['array', 'max:100'], 'cc.*' => ['email', 'max:254'], 'bcc' => ['array', 'max:100'], 'bcc.*' => ['email', 'max:254']])->validate();
+            $identity = ! empty($content['identity_id']) ? MailIdentity::query()->where('account_id', $account->accountId)->where('address', $account->remoteLogin)->whereNotNull('verified_at')->whereKey($content['identity_id'])->firstOrFail() : null;
             $messageId = Str::uuid().'@'.substr(strrchr($account->remoteLogin, '@'), 1);
-            $email = (new Email)->from(new Address($account->remoteLogin))->to(...$addresses['to'])->subject($content['subject'] ?? '')
-                ->text($content['text'] ?? '')->html(app(SafeEmailHtml::class)->sanitize($content['html'] ?? nl2br(htmlspecialchars($content['text'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'))));
+            $email = (new Email)->from(new Address($account->remoteLogin, $identity?->display_name ?? MailAccount::query()->findOrFail($account->accountId)->display_name ?? ''))->to(...$addresses['to'])->subject($content['subject'] ?? '')
+                ->text($content['text'] ?? '');
+            if (! ($content['plain_text'] ?? false)) {
+                $email->html(app(SafeEmailHtml::class)->sanitize($content['html'] ?? nl2br(htmlspecialchars($content['text'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')), false, true));
+            }
             if ($addresses['cc']) {
                 $email->cc(...$addresses['cc']);
             }
@@ -54,19 +61,31 @@ class SendDraft
                 $original = MessageReference::query()->where('account_id', $account->accountId)->whereKey($content['reply_reference'])->firstOrFail();
                 if (is_string($original->message_id) && preg_match('/^[^<>\s]+@[^<>\s]+$/', $original->message_id)) {
                     $email->getHeaders()->addIdHeader('In-Reply-To', $original->message_id);
-                    $email->getHeaders()->addIdHeader('References', $original->message_id);
+                    $knownReferences = MessageReference::query()->where('account_id', $account->accountId)->whereIn('message_id', array_slice($content['references'] ?? [], -49))->pluck('message_id')->all();
+                    $email->getHeaders()->addIdHeader('References', array_values(array_unique([...$knownReferences, $original->message_id])));
                 }
             }
             $attachments = $draft->attachments()->get();
             if ($attachments->sum('size') > config('webmail.max_attachment_bytes')) {
                 throw ValidationException::withMessages(['attachments' => 'Attachments exceed the server size limit.']);
             }
+            preg_match_all('/src=["\']cid:kmail-([a-f0-9-]{36})@kmail\.local["\']/i', $content['html'] ?? '', $inlineMatches);
+            $inlineIds = array_values(array_unique($inlineMatches[1]));
+            abort_unless(count(array_intersect($inlineIds, $attachments->pluck('id')->all())) === count($inlineIds), 422, 'An inline image is no longer available.');
             foreach ($attachments as $attachment) {
+                if ($attachment->scan_status === 'infected' || (config('security.attachments.require_scan') && $attachment->scan_status !== 'clean')) {
+                    throw ValidationException::withMessages(['attachments' => 'An attachment has not passed the configured security scan.']);
+                }
                 if (! Storage::disk($attachment->disk)->exists($attachment->storage_key)) {
                     throw ValidationException::withMessages(['attachments' => 'An uploaded attachment is no longer available.']);
                 }
                 $stream = Storage::disk($attachment->disk)->readStream($attachment->storage_key);
-                $email->attach($stream, $attachment->filename, $attachment->mime_type);
+                if (in_array($attachment->id, $inlineIds, true) && ! ($content['plain_text'] ?? false)) {
+                    abort_unless(in_array($attachment->mime_type, ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], true), 422);
+                    $email->addPart((new DataPart($stream, $attachment->filename, $attachment->mime_type))->asInline()->setContentId('kmail-'.$attachment->id.'@kmail.local'));
+                } else {
+                    $email->attach($stream, $attachment->filename, $attachment->mime_type);
+                }
             }
             $outbound = new OutboundMessage(['message_id' => $messageId, 'idempotency_key' => $key, 'snapshot' => [...$content, 'mime' => $email->toString(), 'draft_revision' => $draft->revision],
                 'state' => DeliveryState::Submitting, 'attempt_count' => 1]);

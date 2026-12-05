@@ -6,6 +6,7 @@ use App\Application\Identity\ServerIdentity;
 use App\Application\Mail\LiveMailbox;
 use App\Application\Mail\SafeEmailHtml;
 use App\Infrastructure\Mail\DraftSmtpTransport;
+use App\Models\Label;
 use App\Models\MailAccount;
 use App\Models\MailFolder;
 use App\Models\MessageReference;
@@ -213,7 +214,7 @@ class LiveMailboxTest extends TestCase
         $this->getJson('/mail/label/'.$label)->assertOk()->assertJsonPath('page.title', 'Renamed');
         $this->postJson($base, ['title' => 'Renamed', 'color' => '#abcdef'])->assertUnprocessable();
         $this->patchJson($base.'/'.$label, ['title' => 'Renamed', 'color' => 'url(evil)'])->assertUnprocessable();
-        $foreignLabel = \App\Models\Label::factory()->create();
+        $foreignLabel = Label::factory()->create();
         $this->patchJson($base.'/'.$foreignLabel->id, ['title' => 'No', 'color' => '#123456'])->assertNotFound();
         $this->deleteJson($base.'/'.$label)->assertUnprocessable();
         $this->deleteJson($base.'/'.$label, ['confirmed' => true])->assertOk();

@@ -50,7 +50,9 @@ class MailSearch
                 'subject' => $query->whereSubject($value), 'body' => $query->whereBody($value),
                 'before' => $query->whereBefore($value), 'after' => $query->whereSince($value),
                 'larger' => $query->where('LARGER', (int) $value),
-                'is' => $query->where(match ($value) { 'read' => 'SEEN', 'unread' => 'UNSEEN', 'starred' => 'FLAGGED' }),
+                'is' => $query->where(match ($value) {
+                    'read' => 'SEEN', 'unread' => 'UNSEEN', 'starred' => 'FLAGGED'
+                }),
                 default => $query->whereText($value),
             };
         }

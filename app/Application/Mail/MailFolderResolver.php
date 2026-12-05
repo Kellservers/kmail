@@ -13,7 +13,7 @@ class MailFolderResolver
     public function path(array $folders, string $role): ?string
     {
         $flag = match ($role) {
-            'sent' => '\\Sent', 'archive' => '\\Archive', 'trash' => '\\Trash',
+            'drafts' => '\\Drafts', 'sent' => '\\Sent', 'archive' => '\\Archive', 'trash' => '\\Trash',
             'spam' => '\\Junk', 'all-mail' => '\\All', default => null,
         };
         $selectable = array_filter($folders, fn (array $folder): bool => ! in_array('\\noselect', array_map('strtolower', $folder['flags']), true));
@@ -27,6 +27,7 @@ class MailFolderResolver
             }
         }
         $aliases = match ($role) {
+            'drafts' => ['drafts', 'draft', '[gmail]/drafts'],
             'sent' => ['sent', 'sent items', 'sent messages', 'sent mail', '[gmail]/sent mail'],
             'archive' => ['archive', 'archives', '[gmail]/all mail'],
             'trash' => ['trash', 'deleted items', 'deleted messages', '[gmail]/trash'],

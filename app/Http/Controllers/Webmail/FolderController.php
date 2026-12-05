@@ -45,7 +45,7 @@ class FolderController extends Controller
     public function update(Request $request, string $account, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
         $context = $resolve->handle($request->user('web'), $account);
-        $data = $request->validate(['mapping' => ['required', 'array:sent,archive,spam,trash,all-mail'], 'mapping.*' => ['nullable', 'uuid']]);
+        $data = $request->validate(['mapping' => ['required', 'array:sent,archive,spam,trash,all-mail,drafts'], 'mapping.*' => ['nullable', 'uuid']]);
         $ids = array_values(array_filter($data['mapping']));
         abort_unless(count($ids) === count(array_unique($ids)), 422, 'Choose a different folder for each role.');
         abort_unless(MailFolder::query()->where('account_id', $account)->whereIn('id', $ids)->count() === count($ids), 422, 'Choose folders belonging to this mailbox.');
@@ -56,7 +56,7 @@ class FolderController extends Controller
         }
         DB::transaction(function () use ($account, $data): void {
             MailAccount::query()->whereKey($account)->lockForUpdate()->firstOrFail();
-            MailFolder::query()->where('account_id', $account)->whereIn('role', ['sent', 'archive', 'spam', 'trash', 'all-mail'])->update(['role' => null]);
+            MailFolder::query()->where('account_id', $account)->whereIn('role', ['sent', 'archive', 'spam', 'trash', 'all-mail', 'drafts'])->update(['role' => null]);
             foreach ($data['mapping'] as $role => $id) {
                 if ($id !== null && $id !== '') {
                     MailFolder::query()->where('account_id', $account)->whereKey($id)->update(['role' => $role]);

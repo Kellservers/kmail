@@ -20,12 +20,17 @@ class ScheduledDraftController extends Controller
     {
         $context = $resolve->handle($request->user('web'), $account);
         $data = $request->validate(['revision' => ['required', 'integer', 'min:1'], 'idempotency_key' => ['required', 'uuid'], 'undo' => ['nullable', 'boolean'], 'send_at' => ['required', 'date', 'after:now', 'before:+1 year', 'regex:/(Z|[+-][0-9]{2}:[0-9]{2})$/']]);
+        abort_unless(config(($data['undo'] ?? false) ? 'features.undo_send' : 'features.scheduled_send') === true, 403);
         $vault->get($context);
         abort_unless(Cache::has('kmail.scheduler.heartbeat'), 409, 'Background processing is offline. Contact your server administrator.');
         $operation = DB::transaction(function () use ($account, $draft, $data): MutationOperation {
             $record = Draft::query()->where('account_id', $account)->whereKey($draft)->lockForUpdate()->firstOrFail();
             $previous = MutationOperation::query()->where('account_id', $account)->where('kind', 'scheduled_send')->where('reconciliation->send_key', $data['idempotency_key'])->first();
-            if ($previous) { abort_unless($previous->reconciliation['draft_id'] === $draft, 409); return $previous; }
+            if ($previous) {
+                abort_unless($previous->reconciliation['draft_id'] === $draft, 409);
+
+                return $previous;
+            }
             abort_unless($record->status === 'editing' && $record->revision === $data['revision'], 409);
             $addresses = array_filter(array_map('trim', preg_split('/[,;]/', $record->content['to'] ?? '')));
             Validator::make(['to' => $addresses], ['to' => ['required', 'array', 'min:1', 'max:100'], 'to.*' => ['email:rfc', 'max:254']])->validate();

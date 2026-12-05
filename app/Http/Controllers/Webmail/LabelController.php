@@ -54,7 +54,7 @@ class LabelController extends Controller
     {
         $resolve->handle($request->user('web'), $account);
         $ownedLabel = Label::query()->where('account_id', $account)->whereKey($label)->firstOrFail();
-        $data = $request->validate(['messages' => ['required', 'array', 'min:1', 'max:25'], 'messages.*' => ['required', 'uuid', 'distinct'], 'apply' => ['required', 'boolean']]);
+        $data = $request->validate(['messages' => ['required', 'array', 'min:1', 'max:100'], 'messages.*' => ['required', 'uuid', 'distinct'], 'apply' => ['required', 'boolean']]);
         DB::transaction(function () use ($account, $ownedLabel, $data): void {
             $references = MessageReference::query()->where('account_id', $account)->whereIn('id', $data['messages'])->where('resolution_state', 'resolved')->lockForUpdate()->get();
             abort_unless($references->count() === count($data['messages']), 422, 'Refresh and select messages belonging to this mailbox.');

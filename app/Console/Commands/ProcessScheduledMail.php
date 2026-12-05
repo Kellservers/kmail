@@ -10,6 +10,7 @@ use App\Infrastructure\Mail\DraftSmtpTransport;
 use App\Infrastructure\Mail\ProtocolProbe;
 use App\Models\Draft;
 use App\Models\MutationOperation;
+use App\Models\OutboundMessage;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -29,13 +30,18 @@ class ProcessScheduledMail extends Command
         foreach ($due as $candidate) {
             $claimed = DB::transaction(function () use ($candidate): ?MutationOperation {
                 $operation = MutationOperation::query()->whereKey($candidate->id)->lockForUpdate()->firstOrFail();
-                if ($operation->state !== 'pending' || now()->lt($operation->reconciliation['wake_at'])) { return null; }
+                if ($operation->state !== 'pending' || now()->lt($operation->reconciliation['wake_at'])) {
+                    return null;
+                }
                 $operation->update(['state' => 'submitting']);
 
                 return $operation;
             });
-            if (! $claimed) { continue; }
+            if (! $claimed) {
+                continue;
+            }
             try {
+                abort_unless(config(($claimed->reconciliation['undo'] ?? false) ? 'features.undo_send' : 'features.scheduled_send') === true, 403);
                 $account = $claimed->account;
                 $context = $resolve->handle($account->user, $account->id);
                 $vault->get($context);
@@ -45,7 +51,7 @@ class ProcessScheduledMail extends Command
                 $result = $sender->handle($context, $draft->id, $claimed->reconciliation['send_key'], $claimed->reconciliation['revision']);
                 $claimed->update(['state' => $result['state']]);
             } catch (Throwable) {
-                $outbound = \App\Models\OutboundMessage::query()->where('account_id', $claimed->account_id)->where('idempotency_key', $claimed->reconciliation['send_key'])->first();
+                $outbound = OutboundMessage::query()->where('account_id', $claimed->account_id)->where('idempotency_key', $claimed->reconciliation['send_key'])->first();
                 $claimed->update(['state' => $outbound ? ($outbound->state->value === 'submitting' ? 'uncertain' : $outbound->state->value) : 'failed']);
                 if (! $outbound) {
                     Draft::query()->where('account_id', $claimed->account_id)->whereKey($claimed->reconciliation['draft_id'])->where('status', 'scheduled')->update(['status' => 'editing']);

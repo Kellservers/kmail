@@ -6,11 +6,17 @@ use App\Contracts\Credentials\CredentialVault;
 use App\Contracts\Providers\ProfileRegistry;
 use App\Domain\Identity\AccountContext;
 use App\Infrastructure\Mail\ProtocolProbe;
+use App\Models\CachedMessage;
+use App\Models\Label;
 use App\Models\MailAccount;
 use App\Models\MailFolder;
 use App\Models\MessageReference;
 use App\Models\MutationOperation;
+use App\Models\SnoozedMessage;
+use App\Models\UserPreference;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Webklex\PHPIMAP\Client;
 use Webklex\PHPIMAP\IMAP;
 use Webklex\PHPIMAP\Message;
@@ -46,6 +52,44 @@ class LiveMailbox
         }
     }
 
+    public function pollStatus(AccountContext $account, int $afterUid, int $validity): array
+    {
+        $client = $this->client($account);
+        try {
+            $client->connect();
+            $status = $client->getConnection()->folderStatus('INBOX')->validatedData();
+            $currentValidity = (int) ($status['uidvalidity'] ?? 0);
+            $next = (int) ($status['uidnext'] ?? 0);
+            abort_unless($currentValidity > 0 && $next > 0, 503);
+            $messages = [];
+            if ($afterUid > 0 && $validity === $currentValidity && $next > $afterUid) {
+                $folder = $client->getFolderByPath('INBOX');
+                $local = MailAccount::query()->findOrFail($account->accountId)->folders()->updateOrCreate(['path_hash' => hash('sha256', $folder->path)], ['remote_path' => $folder->path, 'delimiter' => $folder->delimiter, 'uidvalidity' => $currentValidity]);
+                $client->openFolder($folder->path);
+                $uids = array_values(array_filter($client->getConnection()->search(['UID', $afterUid.':*'])->validatedData(), fn ($uid): bool => (int) $uid >= $afterUid));
+                sort($uids, SORT_NUMERIC);
+                foreach (array_slice($uids, -20) as $uid) {
+                    $message = $folder->query()->setFetchBody(false)->setFetchFlags(true)->getMessageByUid((int) $uid);
+                    $reference = $local->messages()->firstOrNew(['account_id' => $account->accountId, 'uidvalidity' => $currentValidity, 'uid' => (int) $uid]);
+                    $reference->account_id = $account->accountId;
+                    $reference->message_id = trim((string) $message->getMessageId(), '<> ');
+                    if (! $reference->exists) {
+                        $reference->resolution_state = 'resolved';
+                    }
+                    $reference->save();
+                    $messages[] = ['id' => $reference->id, ...$this->metadata($message)];
+                }
+            }
+
+            return ['uidvalidity' => $currentValidity, 'uidnext' => $next, 'unread' => max(0, (int) ($status['unseen'] ?? 0)), 'messages' => $messages];
+        } finally {
+            try {
+                $client->disconnect();
+            } catch (\Throwable) {
+            }
+        }
+    }
+
     public function unreadCount(AccountContext $account): int
     {
         $client = $this->client($account);
@@ -67,16 +111,28 @@ class LiveMailbox
         $client = $this->client($account);
         try {
             $client->connect();
+            $subscriptions = null;
+            try {
+                $connection = $client->getConnection();
+                $response = $connection->requestAndResponse('LSUB', [$connection->escapeString(''), $connection->escapeString('*')])->setCanBeEmpty(true)->validatedData();
+                $subscriptions = [];
+                foreach ($response as $line) {
+                    if (is_array($line) && ($line[0] ?? null) === 'LSUB' && isset($line[3])) {
+                        $subscriptions[] = $line[3];
+                    }
+                }
+            } catch (\Throwable) {
+            }
             $result = [];
             foreach ($client->getFolders(false) as $folder) {
                 if ($folder->no_select) {
                     continue;
                 }
-                $local = MailAccount::query()->findOrFail($account->accountId)->folders()->firstOrCreate(
+                $local = MailAccount::query()->findOrFail($account->accountId)->folders()->updateOrCreate(
                     ['path_hash' => hash('sha256', $folder->path)],
-                    ['remote_path' => $folder->path, 'delimiter' => $folder->delimiter],
+                    ['remote_path' => $folder->path, 'delimiter' => $folder->delimiter, ...($subscriptions !== null ? ['subscribed' => in_array($folder->path, $subscriptions, true)] : [])],
                 );
-                $result[] = ['id' => $local->id, 'name' => $folder->name, 'path' => $folder->full_name, 'depth' => $folder->delimiter !== '' ? min(8, substr_count($folder->path, $folder->delimiter)) : 0, 'role' => $local->role];
+                $result[] = ['id' => $local->id, 'name' => $folder->name, 'path' => $folder->full_name, 'depth' => $folder->delimiter !== '' ? min(8, substr_count($folder->path, $folder->delimiter)) : 0, 'role' => $local->role, 'subscribed' => $subscriptions !== null ? $local->subscribed : null];
             }
             usort($result, fn (array $first, array $second): int => strnatcasecmp($first['path'], $second['path']));
 
@@ -105,7 +161,7 @@ class LiveMailbox
             $delimiter = $path ? $folders[$path]['delimiter'] : ($parent?->delimiter ?? (array_values($folders)[0]['delimiter'] ?? '/'));
             if (in_array($action, ['rename', 'delete'], true)) {
                 abort_if(strtolower($path) === 'inbox' || $local->role !== null, 409, 'System or mapped folders cannot be renamed or deleted.');
-                foreach (['sent', 'archive', 'spam', 'trash', 'all-mail'] as $role) {
+                foreach (['sent', 'archive', 'spam', 'trash', 'all-mail', 'drafts'] as $role) {
                     abort_if(app(MailFolderResolver::class)->resolve($client, $role, $account->accountId)?->path === $path, 409, 'System folders cannot be renamed or deleted.');
                 }
                 foreach (array_keys($folders) as $candidate) {
@@ -125,9 +181,23 @@ class LiveMailbox
                 abort_if(isset($folders[$newPath]), 409, 'A folder with this name already exists.');
                 if ($action === 'create') {
                     $connection->createFolder($newPath)->validatedData();
+                    $connection->subscribeFolder($newPath)->validatedData();
                 } else {
-                    $connection->renameFolder($path, $newPath)->validatedData();
+                    if ($local->subscribed) {
+                        $connection->unsubscribeFolder($path)->validatedData();
+                    }
+                    try {
+                        $connection->renameFolder($path, $newPath)->validatedData();
+                    } catch (Throwable $exception) {
+                        if ($local->subscribed) {
+                            $connection->subscribeFolder($path)->validatedData();
+                        }
+                        throw $exception;
+                    }
                     $local->update(['remote_path' => $newPath]);
+                    if ($local->subscribed) {
+                        $connection->subscribeFolder($newPath)->validatedData();
+                    }
                 }
             } elseif ($action === 'delete') {
                 $status = $connection->folderStatus($path)->validatedData();
@@ -153,17 +223,92 @@ class LiveMailbox
         }
     }
 
-    public function listing(AccountContext $account, string $section, int $page = 1, string $search = ''): array
+    public function selection(AccountContext $account, string $section, string $search): array
     {
         $criteria = app(MailSearch::class)->parse($search);
-        $preferences = \App\Models\UserPreference::query()->where('user_id', $account->userId)->first()?->preferences['mailboxes'][$account->accountId] ?? [];
+        if (str_starts_with($section, 'label:')) {
+            abort_unless($criteria === [], 422, 'Search labels from their own view without server search filters.');
+            $label = Label::query()->where('account_id', $account->accountId)->whereKey(substr($section, 6))->firstOrFail();
+            $query = MessageReference::query()->where('account_id', $account->accountId)->where('resolution_state', 'resolved')->whereHas('labels', fn ($query) => $query->where('labels.id', $label->id));
+
+            $total = $query->count();
+
+            return ['ids' => $query->limit(1000)->pluck('id')->all(), 'total' => $total];
+        }
+        $client = $this->client($account);
+        try {
+            $client->connect();
+            if (in_array($section, ['starred', 'important'], true) || ($section === 'all-mail' && ! app(MailFolderResolver::class)->resolve($client, 'all-mail', $account->accountId))) {
+                $folders = $client->getFolders(false)->filter(fn ($folder): bool => ! $folder->no_select)->sortBy('path')->take(50);
+            } elseif (str_starts_with($section, 'folder:')) {
+                $local = MailFolder::query()->where('account_id', $account->accountId)->whereKey(substr($section, 7))->firstOrFail();
+                $folders = collect([$client->getFolderByPath($local->remote_path)])->filter();
+            } else {
+                $folders = collect([app(MailFolderResolver::class)->resolve($client, $section, $account->accountId)])->filter();
+            }
+            $ids = [];
+            $total = 0;
+            foreach ($folders as $folder) {
+                $validity = (int) ($folder->getStatus()['uidvalidity'] ?? 0);
+                abort_unless($validity > 0, 503);
+                $query = $folder->query()->all()->setFetchBody(false);
+                if ($section === 'starred') {
+                    $query->where('FLAGGED');
+                }
+                if ($section === 'important') {
+                    $query->whereKeyword('$Important');
+                }
+                app(MailSearch::class)->apply($query, $criteria);
+                $uids = $query->search()->all();
+                rsort($uids, SORT_NUMERIC);
+                $total += count($uids);
+                $chosen = array_slice($uids, 0, max(0, 1000 - count($ids)));
+                if (! $chosen) {
+                    continue;
+                }
+                $local = MailAccount::query()->findOrFail($account->accountId)->folders()->updateOrCreate(['path_hash' => hash('sha256', $folder->path)], ['remote_path' => $folder->path, 'delimiter' => $folder->delimiter, 'uidvalidity' => $validity]);
+                $rows = [];
+                foreach ($chosen as $uid) {
+                    $rows[] = ['id' => (string) Str::uuid(), 'account_id' => $account->accountId, 'folder_id' => $local->id, 'uidvalidity' => $validity, 'uid' => (int) $uid, 'resolution_state' => 'resolved', 'created_at' => now(), 'updated_at' => now()];
+                }
+                foreach (array_chunk($rows, 50) as $chunk) {
+                    MessageReference::query()->insertOrIgnore($chunk);
+                }
+                $ids = array_merge($ids, MessageReference::query()->where('account_id', $account->accountId)->where('folder_id', $local->id)->where('uidvalidity', $validity)->whereIn('uid', $chosen)->where('resolution_state', 'resolved')->pluck('id')->all());
+            }
+
+            return ['ids' => $ids, 'total' => $total];
+        } finally {
+            try {
+                $client->disconnect();
+            } catch (\Throwable) {
+            }
+        }
+    }
+
+    public function listing(AccountContext $account, string $section, int $page = 1, string $search = '', ?string $cursor = null): array
+    {
+        $criteria = app(MailSearch::class)->parse($search);
+        $preferences = UserPreference::query()->where('user_id', $account->userId)->first()?->preferences['mailboxes'][$account->accountId] ?? [];
         $pageSize = in_array($preferences['page_size'] ?? 25, [25, 50, 100], true) ? ($preferences['page_size'] ?? 25) : 25;
         $client = $this->client($account);
         try {
             $client->connect();
+            if ($section === 'all-mail' && ! app(MailFolderResolver::class)->resolve($client, 'all-mail', $account->accountId)) {
+                $result = app(AllMailCursor::class)->page($client, $account, $criteria, $page, $pageSize, $cursor, fn (Message $message): array => $this->metadata($message));
+                $result['messages'] = $this->attachmentIndicators($result['messages']);
+
+                return $result;
+            }
+            if (in_array($section, ['starred', 'important'], true)) {
+                $result = app(FolderSearch::class)->listing($client, $account, $section, $criteria, $page, $pageSize, fn (Message $message): array => $this->metadata($message));
+                $result['messages'] = $this->attachmentIndicators($result['messages']);
+
+                return $result;
+            }
             if (str_starts_with($section, 'label:')) {
                 abort_unless($criteria === [], 422, 'Search is currently supported in server folders; select a folder first.');
-                $label = \App\Models\Label::query()->where('account_id', $account->accountId)->whereKey(substr($section, 6))->firstOrFail();
+                $label = Label::query()->where('account_id', $account->accountId)->whereKey(substr($section, 6))->firstOrFail();
                 $references = MessageReference::query()->where('account_id', $account->accountId)->where('resolution_state', 'resolved')->whereHas('labels', fn ($query) => $query->where('labels.id', $label->id))->with('folder')->latest()->paginate($pageSize, ['*'], 'page', $page);
                 $messages = [];
                 foreach ($references as $reference) {
@@ -179,7 +324,7 @@ class LiveMailbox
                     $messages[] = ['id' => $reference->id, ...$this->metadata($message)];
                 }
 
-                return ['messages' => $messages, 'total' => $references->total(), 'page' => $page, 'page_size' => $pageSize, 'has_more' => $references->hasMorePages(), 'notice' => 'Local Kmail label. Stale or deleted server messages are omitted.'];
+                return ['messages' => $this->attachmentIndicators($messages), 'total' => $references->total(), 'page' => $page, 'page_size' => $pageSize, 'has_more' => $references->hasMorePages(), 'notice' => 'Local Kmail label. Stale or deleted server messages are omitted.'];
             }
             if (str_starts_with($section, 'folder:')) {
                 $localFolder = MailFolder::query()->where('account_id', $account->accountId)->whereKey(substr($section, 7))->firstOrFail();
@@ -216,7 +361,7 @@ class LiveMailbox
                 $messages[] = ['id' => $reference->id, ...$this->metadata($message)];
             }
 
-            return ['messages' => $messages, 'total' => $results->total(), 'page' => $page, 'page_size' => $pageSize, 'has_more' => $results->hasMorePages(),
+            return ['messages' => $this->attachmentIndicators($messages), 'total' => $results->total(), 'page' => $page, 'page_size' => $pageSize, 'has_more' => $results->hasMorePages(),
                 'inbox_unread' => strtolower($folder->path) === 'inbox' ? max(0, (int) ($status['unseen'] ?? 0)) : null,
                 'notice' => $search !== '' ? 'Search is limited to this server folder.' : (in_array($section, ['starred', 'important'], true) ? 'Filtered within Inbox.' : null)];
         } finally {
@@ -238,12 +383,109 @@ class LiveMailbox
             return ['id' => $id, ...$this->metadata($message), 'body' => mb_substr($text, 0, 200000),
                 'to' => array_values(array_map(fn ($address): string => $address->mail, $message->getTo()->toArray())),
                 'cc' => array_values(array_map(fn ($address): string => $address->mail, $message->getCc()->toArray())),
-                'html' => app(SafeEmailHtml::class)->sanitize($message->getHTMLBody(), $loadImages),
-                'has_remote_images' => (bool) preg_match('/<img\b/i', $message->getHTMLBody()),
+                'html' => $this->incomingHtml($message, $loadImages),
+                'has_remote_images' => (bool) preg_match('/<img\b[^>]*src\s*=\s*["\']https?:\/\//i', $message->getHTMLBody()),
+                'references' => $this->referenceIds($message),
                 'message_id' => trim((string) $message->getMessageId(), '<> '),
+                'authentication' => app(TrustedAuthenticationResults::class)->parse($message->getHeader()?->raw ?? '', config('security.mail.trusted_authentication_servers', [])),
                 'headers' => mb_substr($message->getHeader()?->raw ?? '', 0, 50000),
                 'attachments' => $message->getAttachments()->map(fn ($attachment): array => ['id' => (string) $attachment->getPartNumber(), 'name' => (string) $attachment->getName(), 'size' => (int) $attachment->getSize(), 'type' => $attachment->getMimeType() ?? 'application/octet-stream'])->values()->all(),
                 'reply_to' => ($message->getReplyTo()->first() ?: null)?->mail ?: ($message->getFrom()->first() ?: null)?->mail];
+        });
+    }
+
+    public function draftFromMessage(AccountContext $account, string $id, string $mode): array
+    {
+        return $this->withMessage($account, $id, function (Message $message) use ($account, $id, $mode): array {
+            $attachments = $message->getAttachments();
+            abort_if($attachments->count() > 20 || $attachments->sum(fn ($attachment) => strlen($attachment->getContent())) > config('webmail.max_attachment_bytes'), 413);
+            $disk = config('webmail.storage_disk');
+            $written = [];
+            try {
+                return DB::transaction(function () use ($account, $id, $mode, $message, $attachments, $disk, &$written): array {
+                    $subject = mb_substr(str_replace(["\r", "\n"], ' ', (string) $message->getSubject()), 0, 998);
+                    $text = mb_substr($message->getTextBody() ?: html_entity_decode(strip_tags($message->getHTMLBody()), ENT_QUOTES | ENT_HTML5, 'UTF-8'), 0, 200000);
+                    $html = mb_substr($message->getHTMLBody() ?: '<p>'.nl2br(htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')).'</p>', 0, 200000);
+                    $draft = MailAccount::query()->findOrFail($account->accountId)->drafts()->create(['revision' => 1, 'status' => 'editing', 'content' => []]);
+                    $files = [];
+                    foreach ($attachments as $attachment) {
+                        $bytes = $attachment->getContent();
+                        $key = 'drafts/'.$account->accountId.'/'.$draft->id.'/'.Str::uuid();
+                        abort_unless(Storage::disk($disk)->put($key, $bytes, ['visibility' => 'private']), 503);
+                        $written[] = $key;
+                        $scan = app(AttachmentScanner::class)->scan($disk, $key);
+                        abort_if($scan === 'infected' || (config('security.attachments.require_scan') && $scan !== 'clean'), 422, 'An original attachment did not pass the configured security scan.');
+                        $name = preg_replace('/[\x00-\x1f\x7f\/\\\\]/', '_', (string) $attachment->getName()) ?: 'attachment';
+                        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes) ?: 'application/octet-stream';
+                        $file = $draft->attachments()->make(['disk' => $disk, 'storage_key' => $key, 'filename' => mb_substr($name, 0, 255), 'mime_type' => $mime, 'size' => strlen($bytes), 'checksum' => hash('sha256', $bytes), 'scan_status' => $scan, 'expires_at' => now()->addDays(7)]);
+                        $file->account_id = $account->accountId;
+                        $file->save();
+                        $oldId = $attachment->getId();
+                        $html = str_replace(['cid:'.$oldId.'"', 'cid:'.$oldId."'"], ['cid:kmail-'.$file->id.'@kmail.local"', 'cid:kmail-'.$file->id."@kmail.local'"], $html);
+                        $files[] = $file->only('id', 'filename', 'mime_type', 'size', 'scan_status');
+                    }
+                    $content = ['mode' => $mode === 'forward' ? 'forward' : 'compose', 'to' => $mode === 'forward' ? '' : implode(', ', array_map(fn ($address) => $address->mail, $message->getTo()->toArray())), 'cc' => $mode === 'forward' ? '' : implode(', ', array_map(fn ($address) => $address->mail, $message->getCc()->toArray())), 'subject' => $mode === 'forward' ? 'Fwd: '.preg_replace('/^Fwd:\s*/i', '', $subject) : $subject, 'text' => $mode === 'forward' ? "\n\n".$text : $text, 'html' => app(SafeEmailHtml::class)->sanitize($mode === 'forward' ? '<p></p><blockquote>'.$html.'</blockquote>' : $html, false, true)];
+                    if ($mode === 'remote-draft') {
+                        $draft->remote_reference_id = $id;
+                    }
+                    $draft->content = $content;
+                    $draft->save();
+
+                    return ['id' => $draft->id, 'revision' => $draft->revision, 'content' => $content, 'attachments' => $files];
+                });
+            } catch (\Throwable $exception) {
+                foreach ($written as $key) {
+                    Storage::disk($disk)->delete($key);
+                }
+                throw $exception;
+            }
+        });
+    }
+
+    public function conversation(AccountContext $account, string $id): array
+    {
+        return $this->withMessage($account, $id, function (Message $current, Client $client) use ($account): array {
+            preg_match_all('/<([^<>\s]+@[^<>\s]+)>/', (string) $current->getHeader()->get('references').' '.(string) $current->getHeader()->get('in_reply_to'), $ids);
+            $root = $ids[1][0] ?? trim((string) $current->getMessageId(), '<> ');
+            abort_unless($root !== '' && strlen($root) <= 998 && ! preg_match('/[\r\n]/', $root), 422);
+            $folders = $client->getFolders(false)->filter(fn ($folder): bool => ! $folder->no_select)->sortBy('path');
+            $partial = $folders->count() > 50;
+            $messages = [];
+            $seen = [];
+            foreach ($folders->take(50) as $folder) {
+                $validity = (int) ($folder->getStatus()['uidvalidity'] ?? 0);
+                abort_unless($validity > 0, 503);
+                $client->openFolder($folder->path);
+                $needle = $client->getConnection()->escapeString('<'.$root.'>');
+                $uids = $client->getConnection()->search(['OR', 'HEADER', 'Message-ID', $needle, 'HEADER', 'References', $needle])->validatedData();
+                if (! $uids) {
+                    continue;
+                }
+                $local = MailAccount::query()->findOrFail($account->accountId)->folders()->updateOrCreate(['path_hash' => hash('sha256', $folder->path)], ['remote_path' => $folder->path, 'delimiter' => $folder->delimiter, 'uidvalidity' => $validity]);
+                foreach (array_slice($uids, -25) as $uid) {
+                    $message = $folder->query()->setFetchBody(false)->setFetchFlags(true)->getMessageByUid((int) $uid);
+                    $messageId = trim((string) $message->getMessageId(), '<> ');
+                    if (isset($seen[$messageId])) {
+                        continue;
+                    }
+                    $seen[$messageId] = true;
+                    $reference = $local->messages()->firstOrNew(['account_id' => $account->accountId, 'uidvalidity' => $validity, 'uid' => (int) $uid]);
+                    $reference->account_id = $account->accountId;
+                    $reference->message_id = $messageId;
+                    if (! $reference->exists) {
+                        $reference->resolution_state = 'resolved';
+                    }
+                    $reference->save();
+                    $messages[] = ['id' => $reference->id, ...$this->metadata($message)];
+                    if (count($messages) >= 25) {
+                        $partial = true;
+                        break 2;
+                    }
+                }
+            }
+            usort($messages, fn (array $first, array $second): int => strcmp($first['date_iso'] ?? '', $second['date_iso'] ?? ''));
+
+            return ['messages' => $messages, 'notice' => $partial ? 'Partial conversation: up to 25 messages across the first 50 selectable folders.' : 'Conversation matched by Message-ID and References across selectable folders.'];
         });
     }
 
@@ -275,7 +517,14 @@ class LiveMailbox
             $message = $remote->query()->setFetchBody(false)->getMessageByUid($reference->uid);
             abort_if((int) $message->getSize() > 20971520, 413, 'This message is too large for the current reader.');
             $message->parseBody();
-            return $callback($message);
+
+            $messageId = trim((string) $message->getMessageId(), '<> ');
+            if ($reference->message_id !== $messageId) {
+                $reference->update(['message_id' => $messageId]);
+            }
+            $reference->cache()->updateOrCreate([], ['subject' => (string) $message->getSubject(), 'has_attachments' => $message->hasAttachments(), 'size' => (int) $message->getSize(), 'cached_at' => now()]);
+
+            return $callback($message, $client);
         } finally {
             try {
                 $client->disconnect();
@@ -284,7 +533,7 @@ class LiveMailbox
         }
     }
 
-    public function markRead(AccountContext $account, string $id): array
+    public function markRead(AccountContext $account, string $id, bool $read = true): array
     {
         $reference = MessageReference::query()->where('account_id', $account->accountId)->whereKey($id)->firstOrFail();
         $folder = MailFolder::query()->where('account_id', $account->accountId)->whereKey($reference->folder_id)->firstOrFail();
@@ -296,10 +545,10 @@ class LiveMailbox
             $status = $remote->getStatus();
             abort_unless((int) ($status['uidvalidity'] ?? 0) === $reference->uidvalidity, 409);
             $client->openFolder($folder->remote_path);
-            $client->getConnection()->store(['\\Seen'], $reference->uid, mode: '+', uid: IMAP::ST_UID)->validatedData();
+            $client->getConnection()->store(['\\Seen'], $reference->uid, mode: $read ? '+' : '-', uid: IMAP::ST_UID)->validatedData();
             $inbox = $client->getConnection()->folderStatus('INBOX')->validatedData();
 
-            return ['id' => $reference->id, 'unread' => false, 'inbox_unread' => max(0, (int) ($inbox['unseen'] ?? 0))];
+            return ['id' => $reference->id, 'unread' => ! $read, 'inbox_unread' => max(0, (int) ($inbox['unseen'] ?? 0))];
         } finally {
             try {
                 $client->disconnect();
@@ -310,6 +559,16 @@ class LiveMailbox
 
     public function setStarred(AccountContext $account, string $id, bool $starred): array
     {
+        return $this->setFlag($account, $id, '\\Flagged', 'starred', $starred);
+    }
+
+    public function setImportant(AccountContext $account, string $id, bool $important): array
+    {
+        return $this->setFlag($account, $id, '$Important', 'important', $important);
+    }
+
+    private function setFlag(AccountContext $account, string $id, string $flag, string $field, bool $enabled): array
+    {
         $reference = MessageReference::query()->where('account_id', $account->accountId)->whereKey($id)->firstOrFail();
         $folder = MailFolder::query()->where('account_id', $account->accountId)->whereKey($reference->folder_id)->firstOrFail();
         $client = $this->client($account);
@@ -320,9 +579,9 @@ class LiveMailbox
             $status = $remote->getStatus();
             abort_unless((int) ($status['uidvalidity'] ?? 0) === $reference->uidvalidity, 409);
             $client->openFolder($folder->remote_path);
-            $client->getConnection()->store(['\\Flagged'], $reference->uid, mode: $starred ? '+' : '-', uid: IMAP::ST_UID)->validatedData();
+            $client->getConnection()->store([$flag], $reference->uid, mode: $enabled ? '+' : '-', uid: IMAP::ST_UID)->validatedData();
 
-            return ['id' => $reference->id, 'starred' => $starred];
+            return ['id' => $reference->id, $field => $enabled];
         } finally {
             try {
                 $client->disconnect();
@@ -336,14 +595,19 @@ class LiveMailbox
         $reference = MessageReference::query()->where('account_id', $account->accountId)->whereKey($id)->firstOrFail();
         $folder = MailFolder::query()->where('account_id', $account->accountId)->whereKey($reference->folder_id)->firstOrFail();
         abort_unless($reference->resolution_state === 'resolved', 409, 'Refresh this folder before moving the message.');
-        abort_unless(in_array($destination, ['inbox', 'archive', 'spam', 'trash'], true), 422);
+        abort_unless(in_array($destination, ['inbox', 'archive', 'spam', 'trash'], true) || preg_match('/^folder:[a-f0-9-]{36}$/', $destination), 422);
         $client = $this->client($account);
         try {
             $client->connect();
             $connection = $client->getConnection();
             $capabilities = $this->capabilities($client);
             abort_unless(in_array('MOVE', $capabilities, true) || in_array('UIDPLUS', $capabilities, true) || in_array('IMAP4REV2', $capabilities, true), 409, 'This server does not support safe message moves.');
-            $target = app(MailFolderResolver::class)->resolve($client, $destination, $account->accountId);
+            if (str_starts_with($destination, 'folder:')) {
+                $destinationLocal = MailFolder::query()->where('account_id', $account->accountId)->whereKey(substr($destination, 7))->firstOrFail();
+                $target = $client->getFolderByPath($destinationLocal->remote_path);
+            } else {
+                $target = app(MailFolderResolver::class)->resolve($client, $destination, $account->accountId);
+            }
             if ($destination === 'inbox') {
                 abort_unless(app(MailFolderResolver::class)->resolve($client, 'trash', $account->accountId)?->path === $folder->remote_path, 409, 'Only messages in Trash can be restored.');
             }
@@ -374,7 +638,9 @@ class LiveMailbox
                 $connection->requestAndResponse('UID EXPUNGE', [(string) $reference->uid], true)->validatedData();
             }
             $lines = [];
-            array_walk_recursive($mappingResponse, function ($value) use (&$lines): void { $lines[] = (string) $value; });
+            array_walk_recursive($mappingResponse, function ($value) use (&$lines): void {
+                $lines[] = (string) $value;
+            });
             if (preg_match('/\[COPYUID\s+(\d+)\s+(\d+)\s+(\d+)\]/i', implode(' ', $lines), $mapping) && (int) $mapping[2] === $reference->uid && (int) $mapping[1] === $targetValidity) {
                 $destinationFolder = MailAccount::query()->findOrFail($account->accountId)->folders()->updateOrCreate(['path_hash' => hash('sha256', $target->path)], ['remote_path' => $target->path, 'delimiter' => $target->delimiter, 'uidvalidity' => $targetValidity]);
                 $destinationReference = $destinationFolder->messages()->firstOrNew(['account_id' => $account->accountId, 'uidvalidity' => $targetValidity, 'uid' => (int) $mapping[3]]);
@@ -389,7 +655,9 @@ class LiveMailbox
             $reference->update(['resolution_state' => 'moved']);
             $operation->update(['state' => 'complete']);
 
-            return ['id' => $id, 'destination' => $destination];
+            SnoozedMessage::query()->where('account_id', $account->accountId)->where('message_reference_id', $id)->where('state', 'sleeping')->update(['state' => 'cancelled']);
+
+            return ['id' => $id, 'destination' => $destination, 'destination_id' => isset($destinationReference) ? $destinationReference->id : null];
         } catch (\Throwable $exception) {
             if (isset($operation)) {
                 $operation->update(['state' => 'uncertain']);
@@ -478,14 +746,50 @@ class LiveMailbox
         return array_map('strtoupper', $client->getConnection()->getCapabilities()->validatedData());
     }
 
+    private function incomingHtml(Message $message, bool $loadImages): string
+    {
+        $html = mb_substr($message->getHTMLBody(), 0, 200000);
+        $total = 0;
+        foreach ($message->getAttachments() as $attachment) {
+            $bytes = $attachment->getContent();
+            $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+            if (! in_array($mime, ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], true) || strlen($bytes) > 2097152 || $total + strlen($bytes) > 5242880) {
+                continue;
+            }
+            $id = $attachment->getId();
+            if (! str_contains($html, 'cid:'.$id)) {
+                continue;
+            }
+            $total += strlen($bytes);
+            $data = 'data:'.$mime.';base64,'.base64_encode($bytes);
+            $html = str_replace(['cid:'.$id.'"', 'cid:'.$id."'"], [$data.'"', $data."'"], $html);
+        }
+
+        return app(SafeEmailHtml::class)->sanitize($html, $loadImages, false, true);
+    }
+
+    private function referenceIds(Message $message): array
+    {
+        preg_match_all('/<([^<>\s]+@[^<>\s]+)>/', (string) $message->getHeader()->get('references'), $matches);
+
+        return array_slice(array_values(array_unique($matches[1])), -49);
+    }
+
+    private function attachmentIndicators(array $messages): array
+    {
+        $known = CachedMessage::query()->whereIn('message_reference_id', array_column($messages, 'id'))->pluck('has_attachments', 'message_reference_id');
+
+        return array_map(fn (array $message): array => [...$message, 'has_attachments' => $known->get($message['id'])], $messages);
+    }
+
     private function metadata(Message $message): array
     {
         $from = $message->getFrom()->first() ?: null;
         $date = $message->getDate()->first() ?: null;
         $flags = array_map(fn ($flag): string => strtolower(ltrim((string) $flag, '\\')), $message->getFlags()->all());
 
-        return ['subject' => (string) $message->getSubject() ?: '(No subject)', 'sender' => $from?->personal ?: $from?->mail ?: 'Unknown sender',
+        return ['folder' => $message->getFolderPath(), 'in_inbox' => strtolower($message->getFolderPath()) === 'inbox', 'subject' => (string) $message->getSubject() ?: '(No subject)', 'sender' => $from?->personal ?: $from?->mail ?: 'Unknown sender',
             'address' => $from?->mail ?? '', 'date' => $date?->format('M j, Y · H:i') ?? '', 'date_iso' => $date?->toIso8601String(),
-            'unread' => ! in_array('seen', $flags, true), 'starred' => in_array('flagged', $flags, true)];
+            'unread' => ! in_array('seen', $flags, true), 'starred' => in_array('flagged', $flags, true), 'important' => in_array('$important', $flags, true)];
     }
 }

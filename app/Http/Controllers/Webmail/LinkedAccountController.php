@@ -26,6 +26,7 @@ class LinkedAccountController extends Controller
 
     public function store(LoginRequest $request, string $account, ResolveAccount $resolve): JsonResponse
     {
+        abort_unless(config('features.multi_account') === true, 403);
         $owner = $request->user('web');
         $resolve->handle($owner, $account);
         $quota = $request->session()->get('webmail.quota', []);
@@ -51,6 +52,7 @@ class LinkedAccountController extends Controller
     public function switch(Request $request, string $account, string $target, ResolveAccount $resolve, CredentialVault $vault): JsonResponse
     {
         $resolve->handle($request->user('web'), $account);
+        abort_unless(config('features.multi_account') === true, 403);
         $linked = $request->session()->get('webmail.linked', []);
         abort_unless(isset($linked[$target]), 404);
         $mailbox = MailAccount::query()->whereKey($target)->where('user_id', $linked[$target])->firstOrFail();

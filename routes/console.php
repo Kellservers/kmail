@@ -2,9 +2,14 @@
 
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-\Illuminate\Support\Facades\Schedule::command('kmail:process-scheduled')->everyTenSeconds()->withoutOverlapping();
+Schedule::command('kmail:process-scheduled')->everyTenSeconds()->withoutOverlapping();
+
+Schedule::command('kmail:wake-snoozed')->everyMinute()->withoutOverlapping();
+
+Schedule::command('kmail:clean-attachments')->daily()->withoutOverlapping();

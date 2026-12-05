@@ -4,18 +4,25 @@ namespace Tests\Integration;
 
 use App\Application\Delivery\SendDraft;
 use App\Application\Mail\LiveMailbox;
+use App\Application\Mail\RemoteDraftSync;
+use App\Application\Mail\SnoozeMailbox;
 use App\Contracts\Credentials\CredentialVault;
 use App\Contracts\Providers\ProfileRegistry;
 use App\Domain\Identity\AccountContext;
 use App\Domain\Identity\Credential;
 use App\Domain\Mail\MailCapabilities;
+use App\Infrastructure\Mail\DraftSmtpTransport;
 use App\Infrastructure\Mail\ProtocolProbe;
+use App\Models\AccountCredential;
+use App\Models\Label;
 use App\Models\MailAccount;
 use App\Models\MessageReference;
 use App\Models\MutationOperation;
+use App\Models\OutboundMessage;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\Mime\Email;
 use Tests\TestCase;
 use Webklex\PHPIMAP\IMAP;
 
@@ -47,7 +54,7 @@ class LiveMailboxProtocolTest extends TestCase
         $this->assertContains($subject, array_column($search['messages'], 'subject'));
         $emptySearch = app(LiveMailbox::class)->listing($context, 'inbox', 1, 'subject:"missing-'.Str::uuid().'"');
         $this->assertSame(0, $emptySearch['total']);
-        $label = new \App\Models\Label(['title' => 'Fixture label', 'color' => '#123456']);
+        $label = new Label(['title' => 'Fixture label', 'color' => '#123456']);
         $label->account_id = $account->id;
         $label->save();
         MessageReference::query()->findOrFail($message['id'])->labels()->attach($label->id, ['account_id' => $account->id, 'sync_status' => 'local']);
@@ -183,8 +190,8 @@ class LiveMailboxProtocolTest extends TestCase
         $this->assertTrue($mailbox->manageFolder($context, 'delete', $renamed['id'], null)['complete']);
         $this->assertNotContains('Fixture Renamed', array_column($mailbox->folders($context), 'path'));
         $mimeSubject = 'MIME fixture '.Str::uuid();
-        $email = (new \Symfony\Component\Mime\Email)->from('fixture@localhost')->to('fixture@localhost')->subject($mimeSubject)->text('Plain body')->html('<p>Hello <strong>formatted</strong><img src="https://example.test/pixel.png"></p>')->attach('Attachment bytes', 'report.txt', 'text/plain');
-        app(\App\Infrastructure\Mail\DraftSmtpTransport::class)->deliver($context, $email);
+        $email = (new Email)->from('fixture@localhost')->to('fixture@localhost')->subject($mimeSubject)->text('Plain body')->html('<p>Hello <strong>formatted</strong><img src="https://example.test/pixel.png"></p>')->attach('Attachment bytes', 'report.txt', 'text/plain');
+        app(DraftSmtpTransport::class)->deliver($context, $email);
         $mimeMessage = collect($mailbox->listing($context, 'inbox')['messages'])->firstWhere('subject', $mimeSubject);
         $mimeRead = $mailbox->read($context, $mimeMessage['id']);
         $this->assertCount(1, $mimeRead['attachments']);
@@ -195,5 +202,42 @@ class LiveMailboxProtocolTest extends TestCase
         $this->assertStringContainsString('<img', $mailbox->read($context, $mimeMessage['id'], true)['html']);
         $this->assertSame('Attachment bytes', $mailbox->attachment($context, $mimeMessage['id'], $mimeRead['attachments'][0]['id'])['content']);
         $this->assertStringContainsString('report.txt', $mailbox->attachment($context, $mimeMessage['id'], 'source')['content']);
+        config(['features.background' => true, 'webmail.credentials.persistent' => true]);
+        $background = new AccountCredential(['kind' => 'password', 'secret' => 'fixture-password', 'key_version' => 'app-key', 'expires_at' => now()->addDay()]);
+        $background->account_id = $account->id;
+        $background->save();
+        $scheduledSubject = 'Scheduled fixture '.Str::uuid();
+        $scheduledDraft = $account->drafts()->create(['content' => ['to' => 'fixture@localhost', 'subject' => $scheduledSubject, 'text' => 'Scheduled content'], 'revision' => 1, 'status' => 'scheduled']);
+        $scheduledKey = (string) Str::uuid();
+        $scheduledOperation = new MutationOperation(['kind' => 'scheduled_send', 'state' => 'pending', 'reconciliation' => ['draft_id' => $scheduledDraft->id, 'revision' => 1, 'send_key' => $scheduledKey, 'wake_at' => now()->subMinute()->toIso8601String()]]);
+        $scheduledOperation->account_id = $account->id;
+        $scheduledOperation->save();
+        $this->artisan('kmail:process-scheduled')->assertSuccessful();
+        $this->artisan('kmail:process-scheduled')->assertSuccessful();
+        $this->assertContains($scheduledOperation->fresh()->state, ['complete', 'sent_copy_pending']);
+        $this->assertSame(1, OutboundMessage::query()->where('idempotency_key', $scheduledKey)->count());
+        $this->assertContains($scheduledSubject, array_column($mailbox->listing($context, 'inbox')['messages'], 'subject'));
+        $client->connect();
+        if (! $client->getFolderByPath('Drafts')) {
+            $client->createFolder('Drafts', false);
+        }
+        $client->disconnect();
+        $remoteDraft = $account->drafts()->create(['content' => ['to' => 'fixture@localhost', 'subject' => 'Remote draft '.Str::uuid(), 'text' => 'Draft content'], 'revision' => 1]);
+        $syncKey = (string) Str::uuid();
+        $sync = app(RemoteDraftSync::class);
+        $this->assertSame('complete', $sync->sync($context, $remoteDraft->id, 1, $syncKey)['state']);
+        $this->assertSame('complete', $sync->sync($context, $remoteDraft->id, 1, $syncKey)['state']);
+        $this->assertNotNull($remoteDraft->fresh()->remote_reference_id);
+        $allMail = $mailbox->listing($context, 'all-mail');
+        $this->assertNotEmpty($allMail['cursor']);
+        $this->assertCount(1, array_filter($allMail['messages'], fn (array $row): bool => $row['subject'] === $scheduledSubject));
+        $this->assertSame($allMail['messages'], $mailbox->listing($context, 'all-mail', 1, '', $allMail['cursor'])['messages']);
+        $snoozeService = app(SnoozeMailbox::class);
+        $snoozed = $snoozeService->sleep($context, $mimeMessage['id'], now()->subMinute(), $mailbox);
+        $this->assertSame('sleeping', $snoozed->state);
+        $this->assertNotContains($mimeSubject, array_column($mailbox->listing($context, 'inbox')['messages'], 'subject'));
+        $this->artisan('kmail:wake-snoozed')->assertSuccessful();
+        $this->assertSame('awake', $snoozed->fresh()->state);
+        $this->assertContains($mimeSubject, array_column($mailbox->listing($context, 'inbox')['messages'], 'subject'));
     }
 }

@@ -93,7 +93,9 @@ class ContactController extends Controller
             abort_unless(is_array($headers) && array_map(fn ($header): string => strtolower(trim(ltrim($header, "\xEF\xBB\xBF"))), $headers) === ['name', 'email'], 422, 'CSV columns must be name,email.');
             $rows = [];
             while (($row = fgetcsv($file, escape: '')) !== false) {
-                if ($row === [null]) { continue; }
+                if ($row === [null]) {
+                    continue;
+                }
                 abort_if(count($rows) >= 1000 || count($row) !== 2, 422, 'Import at most 1,000 rows with name,email columns.');
                 $rows[] = ['name' => $row[0], 'email' => $row[1]];
             }
@@ -104,7 +106,9 @@ class ContactController extends Controller
         DB::transaction(function () use ($rows, $context): void {
             foreach ($rows as $row) {
                 $existing = Contact::query()->where('user_id', $context->userId)->whereHas('addresses', fn ($query) => $query->where('normalized_address', strtolower($row['email'])))->exists();
-                if ($existing) { continue; }
+                if ($existing) {
+                    continue;
+                }
                 $contact = new Contact(['display_name' => $row['name']]);
                 $contact->user_id = $context->userId;
                 $contact->save();

@@ -20,7 +20,7 @@ class PreferenceController extends Controller
             User::query()->whereKey($context->userId)->lockForUpdate()->firstOrFail();
             $preference = UserPreference::query()->where('user_id', $context->userId)->first() ?? new UserPreference;
             $values = $preference->preferences ?? [];
-            $values['mailboxes'][$context->accountId] = $data;
+            $values['mailboxes'][$context->accountId] = array_replace($values['mailboxes'][$context->accountId] ?? [], $data);
             $preference->user_id = $context->userId;
             $preference->fill(['preferences' => $values, 'version' => ($preference->version ?? 0) + 1])->save();
         });

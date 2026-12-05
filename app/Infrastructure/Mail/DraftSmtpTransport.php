@@ -35,28 +35,37 @@ class DraftSmtpTransport
             } catch (Throwable) {
             }
         }
+
         return ['state' => $this->appendSent($account, $email->toString(), $email->getHeaders()->get('Message-ID')?->getBodyAsString()) ? 'complete' : 'sent_copy_pending'];
     }
 
     public function appendSent(AccountContext $account, string $mime, ?string $messageId = null): bool
     {
-        $credential = $this->vault->get($account);
-        $profile = $this->profiles->get($account->profileKey);
-        $imap = $this->probe->imap($profile->imap, $account->remoteLogin, $credential);
+        $imap = null;
         try {
+            $credential = $this->vault->get($account);
+            $profile = $this->profiles->get($account->profileKey);
+            $imap = $this->probe->imap($profile->imap, $account->remoteLogin, $credential);
             $imap->connect();
             $folder = app(MailFolderResolver::class)->resolve($imap, 'sent', $account->accountId);
-            if (! $folder) { return false; }
+            if (! $folder) {
+                return false;
+            }
             if ($messageId) {
                 $imap->openFolder($folder->path);
                 $matches = $imap->getConnection()->search(['HEADER', 'Message-ID', $imap->getConnection()->escapeString(trim($messageId, '<> '))])->validatedData();
-                if ($matches !== []) { return true; }
+                if ($matches !== []) {
+                    return true;
+                }
             }
             $folder->appendMessage($mime, ['\\Seen']);
         } catch (Throwable) {
             return false;
         } finally {
-            try { $imap->disconnect(); } catch (Throwable) {}
+            try {
+                $imap?->disconnect();
+            } catch (Throwable) {
+            }
         }
 
         return true;

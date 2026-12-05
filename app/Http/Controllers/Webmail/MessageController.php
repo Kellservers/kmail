@@ -4,11 +4,14 @@ namespace App\Http\Controllers\Webmail;
 
 use App\Application\Accounts\ResolveAccount;
 use App\Application\Mail\LiveMailbox;
+use App\Application\Mail\MailSearch;
 use App\Exceptions\CredentialUnavailable;
 use App\Http\Controllers\Controller;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
@@ -29,10 +32,10 @@ class MessageController extends Controller
     public function index(Request $request, string $account, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
         $context = $resolve->handle($request->user('web'), $account);
-        $data = $request->validate(['section' => ['required', 'regex:/^(inbox|sent|archive|trash|spam|starred|important|clients|clients-aws|all-mail|folder:[a-f0-9-]{36}|label:[a-f0-9-]{36})$/'], 'page' => ['nullable', 'integer', 'min:1', 'max:10000'], 'q' => ['nullable', 'string', 'max:500']]);
-        app(\App\Application\Mail\MailSearch::class)->parse($data['q'] ?? '');
+        $data = $request->validate(['section' => ['required', 'regex:/^(inbox|sent|archive|trash|spam|starred|important|clients|clients-aws|all-mail|folder:[a-f0-9-]{36}|label:[a-f0-9-]{36})$/'], 'page' => ['nullable', 'integer', 'min:1', 'max:10000'], 'q' => ['nullable', 'string', 'max:500'], 'cursor' => ['nullable', 'uuid']]);
+        app(MailSearch::class)->parse($data['q'] ?? '');
         try {
-            return response()->json(['data' => (($data['q'] ?? '') !== '' ? $mailbox->listing($context, $data['section'], (int) ($data['page'] ?? 1), $data['q']) : $mailbox->listing($context, $data['section'], (int) ($data['page'] ?? 1)))]);
+            return response()->json(['data' => (! empty($data['cursor']) ? $mailbox->listing($context, $data['section'], (int) ($data['page'] ?? 1), $data['q'] ?? '', $data['cursor']) : (($data['q'] ?? '') !== '' ? $mailbox->listing($context, $data['section'], (int) ($data['page'] ?? 1), $data['q']) : $mailbox->listing($context, $data['section'], (int) ($data['page'] ?? 1))))]);
         } catch (CredentialUnavailable $exception) {
             throw $exception;
         } catch (HttpExceptionInterface $exception) {
@@ -54,6 +57,31 @@ class MessageController extends Controller
         }
     }
 
+    public function important(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
+    {
+        $context = $resolve->handle($request->user('web'), $account);
+        $data = $request->validate(['important' => ['required', 'boolean']]);
+        try {
+            return response()->json(['data' => $mailbox->setImportant($context, $message, $data['important'])]);
+        } catch (CredentialUnavailable|HttpExceptionInterface|ModelNotFoundException $exception) {
+            throw $exception;
+        } catch (Throwable) {
+            abort(503, 'The server could not update the Important flag.');
+        }
+    }
+
+    public function markUnread(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
+    {
+        $context = $resolve->handle($request->user('web'), $account);
+        try {
+            return response()->json(['data' => $mailbox->markRead($context, $message, false)]);
+        } catch (CredentialUnavailable|HttpExceptionInterface|ModelNotFoundException $exception) {
+            throw $exception;
+        } catch (Throwable) {
+            abort(503, 'The server could not mark this message as unread.');
+        }
+    }
+
     public function star(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
         $context = $resolve->handle($request->user('web'), $account);
@@ -70,7 +98,7 @@ class MessageController extends Controller
     public function move(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
         $context = $resolve->handle($request->user('web'), $account);
-        $data = $request->validate(['destination' => ['required', 'in:archive,spam,trash,inbox']]);
+        $data = $request->validate(['destination' => ['required', 'regex:/^(archive|spam|trash|inbox|folder:[a-f0-9-]{36})$/']]);
         try {
             return response()->json(['data' => $mailbox->move($context, $message, $data['destination'])]);
         } catch (CredentialUnavailable|HttpExceptionInterface|ModelNotFoundException $exception) {
@@ -93,7 +121,32 @@ class MessageController extends Controller
         }
     }
 
-    public function download(Request $request, string $account, string $message, string $part, ResolveAccount $resolve, LiveMailbox $mailbox): \Symfony\Component\HttpFoundation\StreamedResponse
+    public function draftFromMessage(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
+    {
+        $context = $resolve->handle($request->user('web'), $account);
+        $data = $request->validate(['mode' => ['required', 'in:forward,remote-draft']]);
+        try {
+            return response()->json(['data' => $mailbox->draftFromMessage($context, $message, $data['mode'])]);
+        } catch (CredentialUnavailable|HttpExceptionInterface|ModelNotFoundException $exception) {
+            throw $exception;
+        } catch (Throwable) {
+            abort(503, 'Could not prepare the draft and original attachments.');
+        }
+    }
+
+    public function conversation(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
+    {
+        $context = $resolve->handle($request->user('web'), $account);
+        try {
+            return response()->json(['data' => $mailbox->conversation($context, $message)]);
+        } catch (CredentialUnavailable|HttpExceptionInterface|ModelNotFoundException $exception) {
+            throw $exception;
+        } catch (Throwable) {
+            abort(503, 'Could not load this conversation.');
+        }
+    }
+
+    public function download(Request $request, string $account, string $message, string $part, ResolveAccount $resolve, LiveMailbox $mailbox): StreamedResponse
     {
         $context = $resolve->handle($request->user('web'), $account);
         try {
@@ -104,10 +157,12 @@ class MessageController extends Controller
             abort(503, 'Could not download this message part.');
         }
 
-        return response()->streamDownload(function () use ($file): void { echo $file['content']; }, $file['name'], ['Content-Type' => 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff', 'Cache-Control' => 'no-store, private']);
+        return response()->streamDownload(function () use ($file): void {
+            echo $file['content'];
+        }, $file['name'], ['Content-Type' => 'application/octet-stream', 'X-Content-Type-Options' => 'nosniff', 'Cache-Control' => 'no-store, private']);
     }
 
-    public function print(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): \Illuminate\Http\Response
+    public function print(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): Response
     {
         $context = $resolve->handle($request->user('web'), $account);
         try {
