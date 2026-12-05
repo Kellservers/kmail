@@ -2,11 +2,14 @@
 
 namespace App\Application\Installation;
 
+use App\Exceptions\InstallationRepairRequired;
 use App\Models\Administrator;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use RuntimeException;
 use Throwable;
@@ -41,12 +44,19 @@ final class FinalizeInstallation
             }
             $this->database->handle();
             try {
+                app(RepairEmptyMailboxSchema::class)->handle();
                 $exit = $this->console->call('migrate', ['--force' => true, '--no-interaction' => true]);
-            } catch (Throwable) {
-                throw new RuntimeException('Database migrations failed. Check operator logs and database permissions, then retry.');
+            } catch (InstallationRepairRequired $exception) {
+                throw $exception;
+            } catch (Throwable $exception) {
+                $reference = (string) Str::uuid();
+                Log::error('Kmail installation migrations failed.', ['reference' => $reference, 'exception' => $exception]);
+                throw new RuntimeException('Database migrations failed. Reference: '.$reference.'. Check the application log for the cause. Existing data was preserved.', previous: $exception);
             }
             if ($exit !== 0) {
-                throw new RuntimeException('Database migrations failed. Correct the database configuration and retry. Existing data was preserved.');
+                $reference = (string) Str::uuid();
+                Log::error('Kmail installation migration command failed.', ['reference' => $reference, 'exit_code' => $exit, 'output' => mb_substr($this->console->output(), 0, 10000)]);
+                throw new RuntimeException('Database migrations failed. Reference: '.$reference.'. Check the application log for the cause. Existing data was preserved.');
             }
             $path = config('webmail.setup.deployment_path');
             if (! is_writable(dirname($path))) {

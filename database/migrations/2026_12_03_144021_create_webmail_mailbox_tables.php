@@ -49,7 +49,7 @@ return new class extends Migration
             $table->unsignedBigInteger('size')->default(0);
             $table->boolean('has_attachments')->default(false);
             $table->timestamp('received_at')->nullable();
-            $table->timestamp('cached_at')->index();
+            $table->timestamp('cached_at')->useCurrent()->index();
             $table->timestamps();
         });
         Schema::create('sync_states', function (Blueprint $table): void {

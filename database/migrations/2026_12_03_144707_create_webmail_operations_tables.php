@@ -13,7 +13,7 @@ return new class extends Migration
             $table->foreignUuid('account_id')->constrained('mail_accounts')->cascadeOnDelete();
             $table->uuid('message_reference_id');
             $table->uuid('origin_folder_id');
-            $table->timestamp('wake_at');
+            $table->timestamp('wake_at')->useCurrent();
             $table->string('state', 32)->default('pending');
             $table->json('recovery')->nullable();
             $table->timestamps();
@@ -39,7 +39,7 @@ return new class extends Migration
             $table->foreignUuid('account_id')->nullable()->constrained('mail_accounts')->nullOnDelete();
             $table->string('event_type', 64);
             $table->json('context')->nullable();
-            $table->timestamp('expires_at')->index();
+            $table->timestamp('expires_at')->useCurrent()->index();
             $table->timestamps();
         });
     }
