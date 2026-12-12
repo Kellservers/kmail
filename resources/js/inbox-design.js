@@ -54,7 +54,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
         quota: null, loadingQuota: false, quotaError: '',
         labels: [], labelTargets: [], labelTitle: '', labelColor: '#3525CD', labelId: null, savingLabel: false, labelPicker: false, applyingLabel: false,
         advancedOpen: false, advanced: { from: '', to: '', subject: '', text: '', after: '', before: '', larger: '', folder: '', unread: false, starred: false },
-        showDetails: false, showHtml: false, loadingImages: false, downloadingPart: null, downloadProgress: null, printing: false,
+        downloadingPart: null, downloadProgress: null, printing: false,
         preferences: initial.preferences || { timezone: 'UTC', page_size: 25, keyboard: false, html: false }, savingPreferences: false, pageSize: 25,
         linkedAccounts: [], linkingAccount: false, switchingAccount: false, linkEmail: '', linkPassword: '', showLinkPassword: false,
         backgroundAccess: { enabled: false, worker_running: false }, backgroundBusy: false, queuedUndo: null, cancellingScheduled: false,
@@ -64,7 +64,6 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
         templates: [], templateEditing: false, templateData: { id: null, title: '', text: '', html: '' },
         identities: [], identityName: '', identityId: null, savingIdentity: false, identitySignature: null,
         allSelection: null, selectingResults: false, bulkProgress: '',
-        threadMessages: [], threadNotice: '', threadOpen: false, loadingThread: false,
         aggregateCursor: null, totalExact: true,
         sidebarOpen: true, isMobile: false, mobileReaderOpen: false, mobileSearchOpen: false,
         setMobileLayout(mobile) { this.isMobile = mobile; this.sidebarOpen = !mobile; },
@@ -144,19 +143,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             } else { this.query = query; this.searchMail(); }
         },
         messageDocument() {
-            const dark = document.documentElement.classList.contains('dark');
-            const imagePolicy = this.activeMessage?.imagesAllowed ? 'https: data:' : 'data:';
-            return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${imagePolicy}; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><style>body{font:15px/1.6 system-ui,sans-serif;overflow-wrap:anywhere;color:${dark ? '#e2e8f0' : '#172033'};background:${dark ? '#111827' : '#ffffff'}}blockquote{border-left:3px solid #cbd5e1;padding-left:16px;margin-left:0}img{max-width:100%;height:auto}a{color:#7264ef}</style></head><body>${this.activeMessage?.html || ''}</body></html>`;
-        },
-        async loadMessageImages() {
-            if (!this.activeMessage || this.loadingImages) return;
-            const id = this.activeMessage.id;
-            this.loadingImages = true;
-            try {
-                const result = await this.api(`${config.base}/messages/${id}?images=1`);
-                if (this.activeMessage?.id === id) { this.activeMessage.html = result.data.html; this.activeMessage.imagesAllowed = true; this.showHtml = true; }
-            } catch (error) { notify('error', error.message); }
-            finally { this.loadingImages = false; }
+            return this.activeMessage?.html || '';
         },
         async downloadPart(part) {
             if (!this.activeMessage || this.downloadingPart) return;
@@ -358,12 +345,6 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
                 if (failed) notify('warning', `${failed} messages could not be confirmed. Review them before retrying.`);
             } catch (error) { notify('error', error.message); }
             finally { this.moving = false; this.bulkProgress = ''; this.allSelection = null; this.labelPicker = false; this.labelTargets = []; this.activeMessage = null; this.aggregateCursor = null; await this.refreshUnread(); await this.loadMessages(this.pageNumber); }
-        },
-        async loadConversation() {
-            if (!this.activeMessage || this.loadingThread) return; const id = this.activeMessage.id;
-            this.loadingThread = true;
-            try { const result = await this.api(`${config.base}/messages/${id}/conversation`); if (this.activeMessage?.id !== id) return; this.threadMessages = result.data.messages; this.threadNotice = result.data.notice; this.threadOpen = true; }
-            catch (error) { notify('error', error.message); } finally { this.loadingThread = false; }
         },
         async editRemoteDraft() {
             if (!this.activeMessage) return;
@@ -567,9 +548,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             } catch (error) { if (error.name !== 'AbortError' && current === listGeneration && section === this.page) { this.loadError = error.message; notify('error', error.message); } }
             finally { if (current === listGeneration) this.loading = false; }
         },
-        async openMessage(message, keepThread = false) {
-            if (!keepThread) { this.threadMessages = []; this.threadOpen = false; }
-            this.showDetails = false; this.showHtml = Boolean(this.preferences.html);
+        async openMessage(message) {
             if (message.delivery) { notify('info', 'Delivery state: ' + message.sender + '. Do not resend an uncertain delivery.'); return; }
             if (this.page === 'drafts') {
                 try { const result = await this.api(`${config.base}/drafts/${message.id}`); window.dispatchEvent(new CustomEvent('open-composer', { detail: { draft: result.data } })); }

@@ -309,6 +309,24 @@ class LiveMailboxTest extends TestCase
         $this->assertStringNotContainsString('javascript:', $result);
     }
 
+    public function test_incoming_email_preserves_sender_design_and_blocks_active_content(): void
+    {
+        $html = '<html><head><style>:root{color-scheme:light}body{background:#f5f7fb}.ticket{padding:32px}@media(max-width:600px){.ticket{width:100%}}</style></head><body style="margin:0"><table class="ticket" width="600" bgcolor="#ffffff"><tr><td style="font-family:Arial;color:#111827">Ticket created</td></tr></table><img src="https://example.test/logo.png"><script>alert(1)</script><svg onload="alert(1)"><circle /></svg><img src="data:image/svg+xml;base64,PHN2Zz4="><img src="https://example.test/unsafe.svg"><a href="javascript:alert(1)" onclick="alert(1)">Unsafe</a><iframe src="https://example.test"></iframe><meta http-equiv="refresh" content="0;url=https://example.test"></body></html>';
+
+        $result = app(SafeEmailHtml::class)->incoming($html);
+
+        $this->assertStringContainsString('<style>:root{color-scheme:light}', $result);
+        $this->assertStringContainsString('@media(max-width:600px)', $result);
+        $this->assertStringContainsString('class="ticket" width="600" bgcolor="#ffffff"', $result);
+        $this->assertStringContainsString('style="font-family:Arial;color:#111827"', $result);
+        $this->assertStringContainsString('src="https://example.test/logo.png"', $result);
+        $this->assertStringContainsString("script-src 'none'", $result);
+        foreach (['<script', '<svg', '<iframe', 'onclick', 'onload', 'javascript:', 'image/svg+xml', 'unsafe.svg', 'http-equiv="refresh"'] as $unsafe) {
+            $this->assertStringNotContainsString($unsafe, $result);
+        }
+        $this->assertSame('', app(SafeEmailHtml::class)->incoming(''));
+    }
+
     public function test_send_rejects_a_stale_saved_draft_revision(): void
     {
         $account = $this->mailbox();

@@ -8,6 +8,70 @@ use Symfony\Component\HtmlSanitizer\Visitor\AttributeSanitizer\UrlAttributeSanit
 
 final class SafeEmailHtml
 {
+    public function incoming(string $html): string
+    {
+        if (trim($html) === '') {
+            return '';
+        }
+
+        $document = new \DOMDocument;
+        $previous = libxml_use_internal_errors(true);
+        try {
+            $document->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+
+        $xpath = new \DOMXPath($document);
+        foreach ($xpath->query('//script|//iframe|//frame|//frameset|//object|//embed|//applet|//svg|//math|//form|//input|//button|//textarea|//select|//base|//meta|//link') as $element) {
+            $element->parentNode?->removeChild($element);
+        }
+
+        foreach ($xpath->query('//*') as $element) {
+            foreach (iterator_to_array($element->attributes) as $attribute) {
+                $name = strtolower($attribute->name);
+                if (str_starts_with($name, 'on') || in_array($name, ['srcdoc', 'srcset', 'action', 'formaction', 'background'], true)) {
+                    $element->removeAttribute($attribute->name);
+                }
+            }
+
+            if ($element->hasAttribute('href')) {
+                $href = trim($element->getAttribute('href'));
+                if (! preg_match('~^(?:https?://|mailto:|#)~i', $href)) {
+                    $element->removeAttribute('href');
+                }
+                $element->setAttribute('target', '_blank');
+                $element->setAttribute('rel', 'noopener noreferrer');
+            }
+
+            if ($element->hasAttribute('src')) {
+                $source = trim($element->getAttribute('src'));
+                $isRasterData = preg_match('~^data:image/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$~D', $source);
+                $isRemoteImage = preg_match('~^https?://~i', $source) && ! preg_match('~\.svg(?:[?#]|$)~i', $source);
+                if ($element->tagName !== 'img' || (! $isRasterData && ! $isRemoteImage)) {
+                    $element->removeAttribute('src');
+                }
+                $element->setAttribute('referrerpolicy', 'no-referrer');
+            }
+        }
+
+        $head = $document->getElementsByTagName('head')->item(0);
+        if (! $head) {
+            $head = $document->createElement('head');
+            $document->documentElement->insertBefore($head, $document->documentElement->firstChild);
+        }
+        $policy = $document->createElement('meta');
+        $policy->setAttribute('http-equiv', 'Content-Security-Policy');
+        $policy->setAttribute('content', "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:; base-uri 'none'; form-action 'none'");
+        $head->insertBefore($policy, $head->firstChild);
+        $charset = $document->createElement('meta');
+        $charset->setAttribute('charset', 'utf-8');
+        $head->insertBefore($charset, $head->firstChild);
+
+        return $document->saveHTML();
+    }
+
     public function sanitize(string $html, bool $allowImages = false, bool $allowInlineImages = false, bool $allowDataImages = false): string
     {
         $config = (new HtmlSanitizerConfig)->allowSafeElements()->allowLinkSchemes(['https', 'http', 'mailto'])

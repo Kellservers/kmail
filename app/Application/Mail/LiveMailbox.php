@@ -768,7 +768,7 @@ class LiveMailbox
             $html = str_replace(['cid:'.$id.'"', 'cid:'.$id."'"], [$data.'"', $data."'"], $html);
         }
 
-        return app(SafeEmailHtml::class)->sanitize($html, $loadImages, false, true);
+        return app(SafeEmailHtml::class)->incoming($html);
     }
 
     private function referenceIds(Message $message): array
