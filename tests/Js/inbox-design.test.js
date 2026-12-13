@@ -296,7 +296,7 @@ test('mailbox refresh leaves the login quota snapshot unchanged', () => {
     const state = inboxDesign({ key: 'inbox' });
     let quotaLoads = 0; let messageLoads = 0;
     state.loadQuota = () => { quotaLoads++; };
-    state.loadMessages = () => { messageLoads++; };
+    state.refreshMessages = () => { messageLoads++; };
     state.$el = { contains: () => true };
     const control = { tagName: 'BUTTON', dataset: { inboxAction: 'refresh' } };
     state.handleClick({ target: { closest: selector => selector.startsWith('input') ? null : control }, preventDefault() {} });
@@ -393,4 +393,187 @@ test('responsive breakpoint changes update navigation and detach on component de
     assert.equal(state.sidebarOpen, true);
     state.destroy();
     assert.equal(detached, true);
+});
+
+
+test('quiet refresh updates the visible page without replacing the reader or existing rows', async t => {
+    const state = inboxDesign({ key: 'sent', title: 'Sent', html: '' }, { account: 'a', base: '/mail/accounts/a' });
+    const existing = { id: 'existing', subject: 'Before', unread: false };
+    const reading = { id: 'existing', html: '<html>Original email</html>', body: 'Original email' };
+    state.messages = [existing]; state.activeMessage = reading; state.selected = ['existing']; state.pageNumber = 2; state.total = 26; state.searchTerm = 'subject:report';
+    let resolve;
+    t.mock.method(globalThis, 'fetch', (url) => {
+        assert.match(url, /section=sent&page=2&q=subject%3Areport/);
+        return new Promise(done => { resolve = done; });
+    });
+    const refresh = state.refreshMessages();
+    assert.equal(state.loading, false);
+    assert.equal(state.refreshing, true);
+    assert.equal(state.messages[0], existing);
+    assert.equal(state.activeMessage, reading);
+    resolve({ ok: true, json: async () => ({ data: { messages: [{ id: 'new', subject: 'New email' }, { id: 'existing', subject: 'After', unread: false }], total: 27, page: 2, has_more: true } }) });
+    await refresh;
+    assert.deepEqual(state.messages.map(message => message.id), ['new', 'existing']);
+    assert.equal(state.messages[1], existing);
+    assert.equal(existing.subject, 'After');
+    assert.equal(state.activeMessage, reading);
+    assert.equal(state.activeMessage.html, '<html>Original email</html>');
+    assert.deepEqual(state.selected, ['existing']);
+    assert.equal(state.total, 27);
+    assert.equal(state.pageNumber, 2);
+    assert.equal(state.refreshing, false);
+});
+
+test('background refresh failures leave visible mail and reader intact', async t => {
+    const state = inboxDesign({ key: 'inbox' }, { account: 'a', base: '/mail/accounts/a' });
+    const messages = [{ id: 'old' }]; const reading = { id: 'old', body: 'Keep reading' };
+    state.messages = messages; state.activeMessage = reading; state.total = 10;
+    t.mock.method(globalThis, 'fetch', async () => { throw new Error('Network unavailable'); });
+    await state.refreshMessages();
+    assert.equal(state.messages, messages);
+    assert.equal(state.activeMessage, reading);
+    assert.equal(state.total, 10);
+    assert.equal(state.loading, false);
+    assert.equal(state.loadError, '');
+    assert.equal(state.refreshing, false);
+});
+
+test('late refresh responses cannot populate a different folder', async t => {
+    const state = inboxDesign({ key: 'inbox' }, { account: 'a', base: '/mail/accounts/a' });
+    let resolve;
+    t.mock.method(globalThis, 'fetch', () => new Promise(done => { resolve = done; }));
+    const refresh = state.refreshMessages();
+    state.page = 'sent'; state.messages = [{ id: 'sent-message' }];
+    resolve({ ok: true, json: async () => ({ data: { messages: [{ id: 'stale-inbox-message' }], total: 1, page: 1 } }) });
+    await refresh;
+    assert.deepEqual(state.messages, [{ id: 'sent-message' }]);
+});
+
+test('a move cancels a background snapshot so moved mail is not resurrected', async t => {
+    const state = inboxDesign({ key: 'inbox' }, { account: 'a', base: '/mail/accounts/a' });
+    state.messages = [{ id: 'message' }]; state.selected = ['message']; state.total = 1;
+    state.refreshUnread = async () => {};
+    let resolve; let signal;
+    t.mock.method(globalThis, 'fetch', (url, options) => {
+        if (options.method === 'POST') return Promise.resolve({ ok: true });
+        signal = options.signal;
+        return new Promise(done => { resolve = done; });
+    });
+    const refresh = state.refreshMessages();
+    await state.moveMessages('archive');
+    assert.equal(signal.aborted, true);
+    resolve({ ok: true, json: async () => ({ data: { messages: [{ id: 'message' }], total: 1, page: 1 } }) });
+    await refresh;
+    assert.deepEqual(state.messages, []);
+    assert.equal(state.total, 0);
+});
+
+test('quiet updates cover folders, labels and drafts and retain selections only for remaining mail', async t => {
+    for (const page of ['inbox', 'sent', 'trash', 'spam', 'archive', 'starred', 'important', 'all-mail', 'folder:folder-id', 'label:label-id', 'drafts']) {
+        const state = inboxDesign({ key: page }, { account: 'a', base: '/mail/accounts/a' });
+        state.messages = [{ id: 'keep' }, { id: 'removed' }]; state.selected = ['keep', 'removed'];
+        t.mock.method(globalThis, 'fetch', async url => {
+            assert.match(url, page === 'drafts' ? /\/drafts\?/ : /\/messages\?/);
+            return { ok: true, json: async () => ({ data: { messages: [{ id: 'keep' }, { id: 'new' }], total: 2, page: 1, has_more: false } }) };
+        });
+        await state.refreshMessages();
+        assert.deepEqual(state.messages.map(message => message.id), ['keep', 'new']);
+        assert.deepEqual(state.selected, ['keep']);
+        assert.equal(state.loading, false);
+    }
+});
+
+test('quiet refresh retains the visible scroll anchor when new messages are inserted above it', async t => {
+    const state = inboxDesign({ key: 'inbox' }, { account: 'a', base: '/mail/accounts/a' });
+    let top = 20; let afterRender;
+    const row = { getAttribute: () => 'anchor', getBoundingClientRect: () => ({ top, bottom: top + 40 }) };
+    const list = { scrollTop: 100, isConnected: true, querySelectorAll: () => [row], getBoundingClientRect: () => ({ top: 0 }) };
+    state.$refs = { messageList: list }; state.$nextTick = callback => { afterRender = callback; };
+    state.messages = [{ id: 'anchor' }];
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ data: { messages: [{ id: 'new' }, { id: 'anchor' }], total: 2, page: 1 } }) }));
+    await state.refreshMessages();
+    top = 80; afterRender();
+    assert.equal(list.scrollTop, 160);
+});
+
+test('a quiet list refresh does not stop an in-progress message read or hide the active reader', async t => {
+    const state = inboxDesign({ key: 'inbox' }, { account: 'a', base: '/mail/accounts/a' });
+    state.reading = true; state.mobileReaderOpen = true;
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ data: { messages: [{ id: 'new' }], total: 1, page: 1 } }) }));
+    await state.refreshMessages();
+    assert.equal(state.reading, true);
+    assert.equal(state.mobileReaderOpen, true);
+    assert.equal(state.loading, false);
+});
+
+test('refresh pauses in hidden tabs and during message mutations', async t => {
+    const originalDocument = globalThis.document;
+    t.after(() => { globalThis.document = originalDocument; });
+    globalThis.document = { hidden: true };
+    const state = inboxDesign({ key: 'inbox' }, { account: 'a', base: '/mail/accounts/a' });
+    let requests = 0;
+    t.mock.method(globalThis, 'fetch', async () => { requests++; });
+    await state.refreshMessages();
+    globalThis.document.hidden = false;
+    state.moving = true; await state.refreshMessages();
+    state.moving = false; state.messages = [{ id: 'star', starring: true }]; await state.refreshMessages();
+    assert.equal(requests, 0);
+});
+
+test('background refresh schedules after completion and stops when the component is destroyed', async t => {
+    const timers = [];
+    t.mock.method(globalThis, 'setTimeout', (callback, delay) => { timers.push({ callback, delay }); return timers.length; });
+    t.mock.method(globalThis, 'clearTimeout', () => {});
+    const state = inboxDesign({ key: 'inbox' }, { account: 'a', base: '/mail/accounts/a' });
+    let refreshed = 0; state.refreshMessages = async () => { refreshed++; };
+    state.scheduleMessageRefresh();
+    assert.equal(timers[0].delay, 30000);
+    await timers[0].callback();
+    assert.equal(refreshed, 1); assert.equal(timers.length, 2);
+    state.destroy();
+    await timers[1].callback();
+    assert.equal(timers.length, 2);
+});
+
+
+test('quiet queue updates refresh only list data and never replace page or reader HTML', async t => {
+    const previousWindow = globalThis.window;
+    t.after(() => { globalThis.window = previousWindow; });
+    for (const page of ['outbox', 'scheduled', 'snoozed']) {
+        globalThis.window = { location: { href: 'https://mail.test/mail/' + page } };
+        const state = inboxDesign({ key: page, html: '<section>Existing pane</section>' }, { account: 'a', base: '/mail/accounts/a' });
+        const reader = { id: 'opened', html: '<p>Keep this email</p>' }; state.activeMessage = reader;
+        t.mock.method(globalThis, 'fetch', async url => {
+            assert.equal(url, window.location.href);
+            return { ok: true, json: async () => ({ page: { key: page, html: '<section>Do not replace this pane</section>', drafts: [{ id: 'updated', state: 'complete' }] } }) };
+        });
+        await state.refreshMessages();
+        assert.equal(state.messages[0].id, 'updated');
+        assert.equal(state.pageHtml, '<section>Existing pane</section>');
+        assert.equal(state.activeMessage, reader);
+    }
+});
+
+test('quiet refresh acknowledges confirmed read flags and then respects later external unread changes', async t => {
+    const state = inboxDesign({ key: 'inbox' }, { account: 'a', base: '/mail/accounts/a' });
+    const message = { id: 'opened', unread: true }; state.messages = [message];
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ data: { inbox_unread: 0 } }) }));
+    await state.markOpenedRead(message);
+    let serverUnread = true;
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ data: { messages: [{ id: 'opened', unread: serverUnread }], total: 1, page: 1 } }) }));
+    await state.refreshMessages();
+    assert.equal(state.messages[0].unread, false);
+    serverUnread = false; await state.refreshMessages();
+    serverUnread = true; await state.refreshMessages();
+    assert.equal(state.messages[0].unread, true);
+});
+
+test('an expired aggregate snapshot does not send a background refresh back to page one', async t => {
+    const state = inboxDesign({ key: 'all-mail' }, { account: 'a', base: '/mail/accounts/a' });
+    state.aggregateCursor = 'old-snapshot'; state.pageNumber = 3; state.messages = [{ id: 'keep-reading' }];
+    t.mock.method(globalThis, 'fetch', async () => ({ ok: false, status: 409 }));
+    await state.refreshMessages();
+    assert.equal(state.pageNumber, 3);
+    assert.deepEqual(state.messages, [{ id: 'keep-reading' }]);
+    assert.equal(state.loadError, '');
 });

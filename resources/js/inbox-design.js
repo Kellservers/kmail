@@ -35,6 +35,9 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
     let mobileQuery; let mobileQueryListener;
     let notificationTimer;
     let notificationController;
+    let messageRefreshTimer;
+    let visibilityListener;
+    let destroyed = false;
     let firstNotificationPoll = true;
     let navigationController;
     let generation = 0;
@@ -46,7 +49,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
     const locallyRead = new Set();
     return {
         page: initial.key, pageTitle: initial.title, pageHtml: initial.html, navigating: false,
-        messages: initial.drafts || [], total: 0, pageNumber: 1, hasMore: false, loading: false, loadError: '', notice: '', reading: false, activeMessage: null,
+        messages: initial.drafts || [], total: 0, pageNumber: 1, hasMore: false, loading: false, refreshing: false, loadError: '', notice: '', reading: false, activeMessage: null,
         inboxUnread: 0, markingRead: false, moving: false, moveAction: '',
         folders: [], loadingFolders: false, savingFolders: false, folderMapping: { drafts: '', sent: '', archive: '', spam: '', trash: '', 'all-mail': '' },
         sentFromName: initial.sent_from_name || '', signatureText: initial.signature || '', signatureHtml: initial.signature_html || '', folderAction: '', newFolderName: '', newFolderParent: '',
@@ -87,6 +90,11 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             this.loadFolders();
             this.loadLabels();
             this.pollNotifications();
+            if (config.account) {
+                this.scheduleMessageRefresh();
+                visibilityListener = () => { if (!document.hidden) this.refreshMessages(); };
+                document.addEventListener('visibilitychange', visibilityListener);
+            }
             this.loadLinkedAccounts();
             this.loadQuota();
             if (this.page === 'settings') { this.loadMoveRecovery(); this.loadBackgroundAccess(); this.loadTemplates(); this.loadIdentities(); }
@@ -94,8 +102,9 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             if (['outbox', 'scheduled', 'snoozed'].includes(this.page)) { this.messages = initial.drafts || []; this.total = this.messages.length; }
             else this.loadMessages();
         },
-        destroy() { mobileQuery?.removeEventListener('change', mobileQueryListener); clearTimeout(notificationTimer); notificationController?.abort(); navigationController?.abort(); listController?.abort(); readController?.abort(); },
+        destroy() { destroyed = true; clearTimeout(messageRefreshTimer); if (visibilityListener) document.removeEventListener('visibilitychange', visibilityListener); mobileQuery?.removeEventListener('change', mobileQueryListener); clearTimeout(notificationTimer); notificationController?.abort(); navigationController?.abort(); listController?.abort(); readController?.abort(); },
         async navigate(url, push = true) {
+            this.cancelBackgroundRefresh();
             if (this.isMobile) { this.sidebarOpen = false; this.mobileReaderOpen = false; this.mobileSearchOpen = false; }
             const destination = new URL(url, window.location.origin);
             if (destination.origin !== window.location.origin) return;
@@ -213,6 +222,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             } catch (error) { notify('error', error.message); } finally { this.backgroundBusy = false; }
         },
         async updateScheduled(id, cancel = true) {
+            this.cancelBackgroundRefresh();
             if (this.cancellingScheduled) return;
             let sendAt = null;
             if (!cancel) { const value = window.prompt('New send date and time, including timezone (for example 2026-12-05T14:00:00Z)'); if (!value) return; sendAt = value; }
@@ -224,6 +234,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             } catch (error) { notify('error', error.message); } finally { this.cancellingScheduled = false; }
         },
         async recoverDelivery(message, action) {
+            this.cancelBackgroundRefresh();
             if (this.recoveringDelivery) return;
             const review = action.startsWith('review-');
             if (!window.confirm(review ? 'Confirm you reviewed the delivery with the recipient or mail server. This action does not send mail. Marking it not delivered makes the draft editable again.' : action === 'retry' ? 'Retry this confirmed outgoing connection failure? Only one retry will be submitted.' : 'Apply this delivery recovery action? Sent-copy recovery never sends the message again.')) return;
@@ -236,6 +247,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             } catch (error) { notify('error', error.message); } finally { this.recoveringDelivery = null; }
         },
         async snoozeMessage() {
+            this.cancelBackgroundRefresh();
             if (!this.activeMessage || this.snoozing) return;
             const date = new Date(this.snoozeAt); if (!Number.isFinite(date.getTime()) || date <= new Date()) { notify('warning', 'Choose a future wake-up time.'); return; }
             this.snoozing = true;
@@ -267,7 +279,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
                     const fresh = this.notifications.filter(item => !known.has(item.id) && !item.acknowledged);
                     if (fresh.length) notify('info', fresh.length === 1 ? `New message from ${fresh[0].sender}` : `${fresh.length} new mail notifications.`);
                     if (fresh.length && typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification('Kmail', { body: fresh.length === 1 ? fresh[0].subject : `${fresh.length} new messages` });
-                    if ((fresh.length || previousUnread !== this.inboxUnread) && this.page === 'inbox' && !this.selected.length && !this.reading && !this.moving && !pendingReads.size && !document.querySelector('[contenteditable="true"]:focus')) this.loadMessages(this.pageNumber);
+                    if (fresh.length || previousUnread !== this.inboxUnread) this.refreshMessages();
                 }
                 firstNotificationPoll = false;
             } catch (error) { if (error.name !== 'AbortError') this.notificationsError = error.message; }
@@ -282,13 +294,15 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
         async openNotification(item) { await this.acknowledgeNotifications([item.id]); this.notificationsOpen = false; await this.navigate('/mail/inbox'); await this.openMessage(item); },
         async enableDesktopNotifications() { if (typeof Notification === 'undefined') { notify('info', 'Desktop notifications are unavailable in this browser.'); return; } const permission = await Notification.requestPermission(); notify('info', permission === 'granted' ? 'Desktop notifications enabled.' : 'Desktop notifications were not enabled.'); },
         async markActiveUnread() {
+            this.cancelBackgroundRefresh();
             if (!this.activeMessage) return;
             const id = this.activeMessage.id;
             if (pendingReads.has(id)) await pendingReads.get(id);
-            try { const response = await fetch(`${config.base}/messages/${id}/unread`, { method: 'POST', headers: { Accept: 'application/json', 'X-CSRF-TOKEN': config.csrf } }); if (!response.ok) throw new Error('Could not mark the message as unread.'); const result = await response.json(); locallyRead.delete(id); const row = this.messages.find(message => message.id === id); if (row) row.unread = true; if (this.activeMessage?.id === id) this.activeMessage.unread = true; this.inboxUnread = result.data.inbox_unread; notify('success', 'Message marked unread.'); }
+            try { const response = await fetch(`${config.base}/messages/${id}/unread`, { method: 'POST', headers: { Accept: 'application/json', 'X-CSRF-TOKEN': config.csrf } }); if (!response.ok) throw new Error('Could not mark the message as unread.'); const result = await response.json(); this.cancelBackgroundRefresh(); locallyRead.delete(id); const row = this.messages.find(message => message.id === id); if (row) row.unread = true; if (this.activeMessage?.id === id) this.activeMessage.unread = true; this.inboxUnread = result.data.inbox_unread; notify('success', 'Message marked unread.'); }
             catch (error) { notify('error', error.message); }
         },
         async toggleImportant() {
+            this.cancelBackgroundRefresh();
             if (!this.activeMessage || this.activeMessage.flagging) return;
             const message = this.activeMessage; const previous = Boolean(message.important); message.important = !previous; message.flagging = true;
             try { const response = await fetch(`${config.base}/messages/${message.id}/important`, { method: 'PATCH', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': config.csrf }, body: JSON.stringify({ important: !previous }) }); if (!response.ok) throw new Error('This server could not update the Important flag.'); const row = this.messages.find(row => row.id === message.id); if (row) row.important = !previous; if (this.page === 'important' && previous) { this.messages = this.messages.filter(row => row.id !== message.id); if (this.activeMessage?.id === message.id) this.activeMessage = null; } notify('success', previous ? 'Important flag removed.' : 'Message marked important.'); }
@@ -326,6 +340,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             } catch (error) { notify('error', error.message); } finally { this.selectingResults = false; }
         },
         async runSelection(action, parameters = {}) {
+            this.cancelBackgroundRefresh();
             if (!this.allSelection || this.moving) return;
             const selection = this.allSelection;
             if (action === 'delete' && !window.confirm(`Permanently delete ${selection.count} messages? This cannot be undone.`)) return;
@@ -408,6 +423,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             finally { this.savingLabel = false; }
         },
         async applyLabel(label, apply = true) {
+            this.cancelBackgroundRefresh();
             if (this.allSelection && this.labelTargets === 'all') return this.runSelection('label', { label: label.id, apply });
             const ids = this.labelTargets.length ? [...this.labelTargets] : this.selected.length ? [...this.selected] : this.activeMessage ? [this.activeMessage.id] : [];
             if (this.applyingLabel || !ids.length) return;
@@ -512,43 +528,93 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             if (!response.ok) throw new Error([401, 419].includes(response.status) ? 'Your mailbox session expired. Sign in again.' : 'Could not load this mailbox item.');
             return response.json();
         },
-        async loadDrafts(page = 1) {
+        cancelBackgroundRefresh() {
+            if (!this.refreshing) return;
+            listController?.abort();
+            listGeneration++;
+            this.refreshing = false;
+        },
+        scheduleMessageRefresh() {
+            clearTimeout(messageRefreshTimer);
+            if (destroyed || !config.account) return;
+            messageRefreshTimer = setTimeout(async () => {
+                try { await this.refreshMessages(); }
+                finally { this.scheduleMessageRefresh(); }
+            }, 30000);
+        },
+        async refreshMessages() {
+            if (destroyed || !config.account || this.loading || this.refreshing || this.navigating || this.moving || this.applyingLabel || this.selectingResults || this.markingRead || this.snoozing || this.cancellingScheduled || this.recoveringDelivery || this.activeMessage?.flagging || this.messages.some(message => message.starring) || pendingReads.size || (typeof document !== 'undefined' && document.hidden)) return;
+            return this.loadMessages(this.pageNumber, { background: true });
+        },
+        applyMessagePage(data, background = false) {
+            const list = background ? this.$refs?.messageList : null;
+            const scrollTop = list?.scrollTop || 0;
+            const anchor = scrollTop > 0 ? [...list.querySelectorAll('[data-message-id]')].find(row => row.getBoundingClientRect().bottom > list.getBoundingClientRect().top) : null;
+            const anchorId = anchor?.getAttribute('data-message-id');
+            const anchorTop = anchor?.getBoundingClientRect().top;
+            const existing = new Map(this.messages.map(message => [message.id, message]));
+            this.messages = data.messages.map(message => {
+                const row = background ? existing.get(message.id) : null;
+                const next = { ...message };
+                if (pendingReads.has(message.id) || (background && locallyRead.has(message.id))) next.unread = false;
+                if (!pendingReads.has(message.id) && (!background || message.unread === false)) locallyRead.delete(message.id);
+                if (row?.starring) { next.starred = row.starred; next.starring = true; }
+                return row ? Object.assign(row, next) : next;
+            });
+            this.aggregateCursor = data.cursor || null; this.totalExact = data.total_is_exact !== false;
+            this.pageSize = data.page_size || 25; this.total = data.total; this.pageNumber = data.page; this.hasMore = data.has_more; this.notice = data.notice || ''; this.loadError = '';
+            this.selected = background ? this.selected.filter(id => this.messages.some(message => message.id === id)) : [];
+            if (!pendingReads.size && Number.isInteger(data.inbox_unread)) this.inboxUnread = Math.max(0, data.inbox_unread);
+            if (list && typeof this.$nextTick === 'function') this.$nextTick(() => {
+                if (!list.isConnected) return;
+                const retained = anchorId ? [...list.querySelectorAll('[data-message-id]')].find(row => row.getAttribute('data-message-id') === anchorId) : null;
+                list.scrollTop = retained ? list.scrollTop + retained.getBoundingClientRect().top - anchorTop : scrollTop;
+            });
+        },
+        async loadDrafts(page = 1, { background = false } = {}) {
             listController?.abort(); listController = new AbortController(); const current = ++listGeneration;
-            this.loading = true; this.loadError = '';
+            if (background) this.refreshing = true; else { this.loading = true; this.loadError = ''; }
             try {
                 const response = await fetch(`${config.base}/drafts?page=${page}&q=${encodeURIComponent(this.searchTerm)}`, { signal: listController.signal, headers: { Accept: 'application/json' } });
                 if (!response.ok) throw new Error('Could not load saved drafts.');
-                const result = await response.json(); if (current !== listGeneration || this.page !== 'drafts') return;
-                this.messages = result.data.messages; this.total = result.data.total; this.pageNumber = result.data.page; this.pageSize = 25; this.hasMore = result.data.has_more; this.notice = result.data.notice; this.selected = [];
-            } catch (error) { if (error.name !== 'AbortError') { this.loadError = error.message; notify('error', error.message); } }
-            finally { if (current === listGeneration) this.loading = false; }
+                const result = await response.json(); if (destroyed || current !== listGeneration || this.page !== 'drafts' || this.navigating) return;
+                this.applyMessagePage(result.data, background);
+            } catch (error) { if (!background && error.name !== 'AbortError' && current === listGeneration) { this.loadError = error.message; notify('error', error.message); } }
+            finally { if (current === listGeneration) { this.loading = false; this.refreshing = false; } }
         },
-        async loadMessages(page = 1) {
+        async loadMessages(page = 1, { background = false } = {}) {
+            if (!background) this.cancelBackgroundRefresh();
             if (this.page === 'all-mail' && !this.aggregateCursor && page > 1) page = 1;
             if (['contacts', 'settings'].includes(this.page)) return;
-            if (this.page === 'drafts') return this.loadDrafts(page);
+            if (this.page === 'drafts') return this.loadDrafts(page, { background });
+            const queue = ['outbox', 'scheduled', 'snoozed'].includes(this.page);
             const supported = ['inbox', 'sent', 'archive', 'trash', 'spam', 'starred', 'important', 'clients', 'clients-aws', 'all-mail'];
-            this.messages = []; this.total = 0; this.loadError = ''; this.notice = ''; this.hasMore = false;
-            if (!supported.includes(this.page) && !this.page.startsWith('folder:') && !this.page.startsWith('label:')) { this.notice = 'This view is not connected to a server folder yet.'; this.loading = false; return; }
-            if (!config.account) { this.loadError = 'Sign in again to connect this mailbox.'; this.loading = false; return; }
+            if (!background) { this.messages = []; this.total = 0; this.loadError = ''; this.notice = ''; this.hasMore = false; }
+            if (!queue && !supported.includes(this.page) && !this.page.startsWith('folder:') && !this.page.startsWith('label:')) { if (!background) this.notice = 'This view is not connected to a server folder yet.'; this.loading = false; return; }
+            if (!config.account) { if (!background) this.loadError = 'Sign in again to connect this mailbox.'; this.loading = false; return; }
             listController?.abort(); listController = new AbortController();
             const current = ++listGeneration; const section = this.page;
-            this.loading = true;
+            if (background) this.refreshing = true; else this.loading = true;
             try {
-                const response = await fetch(`${config.base}/messages?section=${encodeURIComponent(section)}&page=${page}&q=${encodeURIComponent(this.searchTerm)}${this.aggregateCursor ? '&cursor=' + encodeURIComponent(this.aggregateCursor) : ''}`, { credentials: 'same-origin', signal: listController.signal, headers: { Accept: 'application/json' } });
-                if (response.status === 409 && this.aggregateCursor && current === listGeneration && section === this.page) { this.aggregateCursor = null; return this.loadMessages(1); }
+                const cursor = background && section === 'all-mail' && page === 1 ? null : this.aggregateCursor;
+                const url = queue ? window.location.href : `${config.base}/messages?section=${encodeURIComponent(section)}&page=${page}&q=${encodeURIComponent(this.searchTerm)}${cursor ? '&cursor=' + encodeURIComponent(cursor) : ''}`;
+                const response = await fetch(url, { credentials: 'same-origin', signal: listController.signal, headers: { Accept: 'application/json' } });
+                if (response.status === 409 && this.aggregateCursor && current === listGeneration && section === this.page) {
+                    if (background) return;
+                    this.aggregateCursor = null; return this.loadMessages(1);
+                }
                 if (!response.ok) throw new Error(response.status === 401 ? 'Your mailbox session expired. Sign in again.' : 'Messages could not be loaded from the server. Try Refresh.');
                 const result = await response.json();
-                if (current !== listGeneration || section !== this.page) return;
-                if (!pendingReads.size && Number.isInteger(result.data.inbox_unread)) this.inboxUnread = Math.max(0, result.data.inbox_unread);
-                this.messages = result.data.messages.map(message => {
-                    if (pendingReads.has(message.id)) return { ...message, unread: false };
-                    locallyRead.delete(message.id); return message;
-                }); this.aggregateCursor = result.data.cursor || null; this.totalExact = result.data.total_is_exact !== false; this.pageSize = result.data.page_size || 25; this.total = result.data.total; this.pageNumber = result.data.page; this.hasMore = result.data.has_more; this.notice = result.data.notice || ''; this.selected = [];
-            } catch (error) { if (error.name !== 'AbortError' && current === listGeneration && section === this.page) { this.loadError = error.message; notify('error', error.message); } }
-            finally { if (current === listGeneration) this.loading = false; }
+                if (destroyed || current !== listGeneration || section !== this.page || this.navigating) return;
+                if (queue) {
+                    if (result.page?.key !== section || !Array.isArray(result.page.drafts)) return;
+                    this.applyMessagePage({ messages: result.page.drafts, total: result.page.drafts.length, page: 1, has_more: false }, background);
+                } else this.applyMessagePage(result.data, background);
+            } catch (error) { if (!background && error.name !== 'AbortError' && current === listGeneration && section === this.page) { this.loadError = error.message; notify('error', error.message); } }
+            finally { if (current === listGeneration) { this.loading = false; this.refreshing = false; } }
         },
         async openMessage(message) {
+            this.cancelBackgroundRefresh();
             if (message.delivery) { notify('info', 'Delivery state: ' + message.sender + '. Do not resend an uncertain delivery.'); return; }
             if (this.page === 'drafts') {
                 try { const result = await this.api(`${config.base}/drafts/${message.id}`); window.dispatchEvent(new CustomEvent('open-composer', { detail: { draft: result.data } })); }
@@ -573,6 +639,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             finally { if (current === readGeneration) this.reading = false; }
         },
         async discardSelectedDrafts(ids = null) {
+            this.cancelBackgroundRefresh();
             if (this.moving) return;
             const drafts = this.messages.filter(draft => (ids || this.selected).includes(draft.id));
             if (!drafts.length || !window.confirm(`Discard ${drafts.length} draft${drafts.length === 1 ? '' : 's'} and their attachments? This cannot be undone.`)) return;
@@ -600,6 +667,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             } finally { this.moving = false; this.moveAction = ''; }
         },
         async moveMessages(action, ids = null) {
+            this.cancelBackgroundRefresh();
             if (this.page === 'drafts') return action === 'delete' ? this.discardSelectedDrafts(ids) : undefined;
             if (!ids && this.allSelection) return this.runSelection(action === 'permanent-delete' ? 'delete' : 'move', action === 'permanent-delete' ? {} : { destination: action === 'delete' ? 'trash' : action === 'restore' ? 'inbox' : action });
             ids ||= this.selected;
@@ -646,6 +714,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             } finally { this.moving = false; this.moveAction = ''; }
         },
         async markSelectedRead() {
+            this.cancelBackgroundRefresh();
             if (this.allSelection) return this.runSelection('read');
             if (this.markingRead) return;
             const unread = this.messages.filter(message => this.selected.includes(message.id) && message.unread && !message.delivery);
@@ -694,6 +763,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
         mountFolder(element) { createIcons({ root: element, icons: { Folder }, attrs: { 'stroke-width': 1.75, 'aria-hidden': 'true' } }); },
         mountStar(element) { createIcons({ root: element, icons: { Star, LoaderCircle }, attrs: { 'stroke-width': 1.75, 'aria-hidden': 'true' } }); },
         async toggleStar(message) {
+            this.cancelBackgroundRefresh();
             if (message.starring || message.delivery || this.page === 'drafts') return;
             const previous = !!message.starred;
             message.starred = !previous; message.starring = true;
@@ -755,10 +825,9 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             } else if (['reply', 'reply-all', 'forward'].includes(action)) {
                 this.composeFromMessage(action);
             } else if (action === 'refresh') {
-                this.aggregateCursor = null;
                 
                 if (this.page !== 'inbox') this.refreshUnread();
-                if (['outbox', 'scheduled', 'snoozed'].includes(this.page)) this.navigate(window.location.href, false); else this.loadMessages(this.pageNumber);
+                this.refreshMessages();
             } else if (['home', 'folder', 'label', 'contacts', 'settings'].includes(action)) {
                 const target = control.getAttribute('href') || '/mail/settings';
                 this.navigate(target);
