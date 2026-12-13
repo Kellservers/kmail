@@ -23,3 +23,5 @@ if (app()->environment('local', 'testing')) {
 require __DIR__.'/install.php';
 
 require __DIR__.'/admin.php';
+
+require __DIR__.'/mobile-web.php';

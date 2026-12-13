@@ -16,7 +16,7 @@ class SignatureController extends Controller
 {
     public function show(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
 
         $signature = Signature::query()->where('account_id', $account)->whereNull('identity_id')->where('is_default', true)->first();
 
@@ -25,7 +25,7 @@ class SignatureController extends Controller
 
     public function update(Request $request, string $account, ResolveAccount $resolve, SafeEmailHtml $sanitizer): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $data = $request->validate(['text' => ['nullable', 'string', 'max:10000'], 'html' => ['nullable', 'string', 'max:50000'], 'identity_id' => ['nullable', 'uuid'], 'sent_from_name' => ['sometimes', 'nullable', 'string', 'max:255', 'not_regex:/[\r\n]/']]);
         $identityId = $data['identity_id'] ?? null;
         if ($identityId) {

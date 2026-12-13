@@ -17,7 +17,7 @@ class MoveRecoveryController extends Controller
 {
     public function index(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $operations = MutationOperation::query()->where('account_id', $context->accountId)->where('kind', 'move')->whereIn('state', ['pending', 'uncertain'])->with('reference.folder')->latest()->limit(50)->get();
 
         return response()->json(['data' => $operations->map(fn (MutationOperation $operation): array => ['id' => $operation->id, 'state' => $operation->state, 'source' => $operation->reference?->folder?->remote_path ?? 'Unknown folder', 'destination' => $operation->reconciliation['destination'] ?? '', 'date' => $operation->created_at->toIso8601String()])]);
@@ -25,7 +25,7 @@ class MoveRecoveryController extends Controller
 
     public function update(Request $request, string $account, string $operation, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['resolve' => ['required', 'boolean']]);
         try {
             return response()->json(['data' => $mailbox->inspectMove($context, $operation, $data['resolve'])]);

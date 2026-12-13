@@ -13,3 +13,7 @@ Schedule::command('kmail:process-scheduled')->everyTenSeconds()->withoutOverlapp
 Schedule::command('kmail:wake-snoozed')->everyMinute()->withoutOverlapping();
 
 Schedule::command('kmail:clean-attachments')->daily()->withoutOverlapping();
+
+Schedule::command('mobile:prune')->hourly()->withoutOverlapping();
+
+Schedule::command('mobile:notify')->everyMinute()->withoutOverlapping(5)->runInBackground();

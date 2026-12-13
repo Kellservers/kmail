@@ -35,6 +35,12 @@ class AuthenticatedSessionController extends Controller
             $remember->forget($request);
         }
 
+        $intended = $request->session()->pull('url.intended');
+        $authorizationUrl = rtrim((string) config('app.url'), '/').'/oauth/authorize?';
+        if (is_string($intended) && str_starts_with($intended, $authorizationUrl)) {
+            return redirect()->to($intended);
+        }
+
         return redirect()->route('mail.inbox')->with('success', 'Signed in successfully.');
     }
 

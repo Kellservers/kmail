@@ -20,7 +20,7 @@ class DraftAttachmentController extends Controller
 {
     public function store(UploadDraftAttachmentRequest $request, string $account, string $draft, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $disk = config('webmail.storage_disk');
         $path = null;
         try {
@@ -56,7 +56,7 @@ class DraftAttachmentController extends Controller
 
     public function preview(Request $request, string $account, string $draft, string $attachment, ResolveAccount $resolve): StreamedResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         Draft::query()->where('account_id', $account)->whereKey($draft)->firstOrFail();
         $file = PrivateAttachment::query()->where('account_id', $account)->where('draft_id', $draft)->whereKey($attachment)->firstOrFail();
         abort_unless(in_array($file->mime_type, ['image/png', 'image/jpeg', 'image/gif', 'image/webp'], true) && $file->size <= config('webmail.max_attachment_bytes') && $file->scan_status !== 'infected', 404);
@@ -71,7 +71,7 @@ class DraftAttachmentController extends Controller
 
     public function destroy(Request $request, string $account, string $draft, string $attachment, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $record = Draft::query()->where('account_id', $account)->whereKey($draft)->firstOrFail();
         abort_unless($record->status === 'editing', 409);
         $file = PrivateAttachment::query()->where('account_id', $account)->where('draft_id', $draft)->whereKey($attachment)->firstOrFail();

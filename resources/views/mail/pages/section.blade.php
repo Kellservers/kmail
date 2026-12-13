@@ -8,6 +8,7 @@
                         <button type="button" role="tab" id="settings-tab-{{ $tab }}" aria-controls="settings-panel-{{ $tab }}" :aria-selected="(settingsTab === '{{ $tab }}').toString()" :tabindex="settingsTab === '{{ $tab }}' ? 0 : -1" @click="settingsTab = '{{ $tab }}'" class="flex items-center gap-sm px-md py-xs rounded font-label text-label-md text-left shrink-0 whitespace-nowrap" :class="settingsTab === '{{ $tab }}' ? 'bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary' : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container'">{{ $tabLabel }}</button>
                     @endforeach
                 </nav>
+                    <a href="{{ route('mail.mobile-devices.index') }}" class="flex items-center gap-sm px-md py-xs rounded font-label text-label-md text-left shrink-0 whitespace-nowrap text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container">Mobile devices</a>
             </aside>
             <div class="lg:col-span-9 min-w-0">
                 <div x-cloak x-show="settingsTab === 'general'" role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" class="flex flex-col gap-lg">

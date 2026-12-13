@@ -19,7 +19,7 @@ class FolderController extends Controller
 {
     public function index(Request $request, string $account, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         try {
             return response()->json(['data' => $mailbox->folders($context)]);
         } catch (CredentialUnavailable|HttpExceptionInterface $exception) {
@@ -31,7 +31,7 @@ class FolderController extends Controller
 
     public function manage(Request $request, string $account, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['action' => ['required', 'in:create,rename,delete,subscribe,unsubscribe'], 'folder' => ['nullable', 'required_unless:action,create', 'uuid'], 'parent' => ['nullable', 'uuid'], 'name' => ['nullable', 'required_if:action,create,rename', 'string', 'max:128'], 'confirmed' => ['exclude_unless:action,delete', 'required', 'accepted']]);
         try {
             return response()->json(['data' => $mailbox->manageFolder($context, $data['action'], $data['folder'] ?? null, $data['name'] ?? null, $data['parent'] ?? null)]);
@@ -44,7 +44,7 @@ class FolderController extends Controller
 
     public function update(Request $request, string $account, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['mapping' => ['required', 'array:sent,archive,spam,trash,all-mail,drafts'], 'mapping.*' => ['nullable', 'uuid']]);
         $ids = array_values(array_filter($data['mapping']));
         abort_unless(count($ids) === count(array_unique($ids)), 422, 'Choose a different folder for each role.');

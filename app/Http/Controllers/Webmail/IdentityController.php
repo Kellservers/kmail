@@ -13,7 +13,7 @@ class IdentityController extends Controller
 {
     public function index(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $signatures = Signature::query()->where('account_id', $account)->whereNotNull('identity_id')->where('is_default', true)->get()->keyBy('identity_id');
 
         return response()->json(['data' => MailIdentity::query()->where('account_id', $account)->where('address', $context->remoteLogin)->whereNotNull('verified_at')->orderBy('display_name')->get()->map(fn (MailIdentity $identity): array => ['id' => $identity->id, 'name' => $identity->display_name, 'address' => $identity->address, 'signature_text' => $signatures->get($identity->id)?->body_text ?? '', 'signature_html' => $signatures->get($identity->id)?->body_html ?? ''])]);
@@ -21,7 +21,7 @@ class IdentityController extends Controller
 
     public function store(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['name' => ['required', 'string', 'max:255', 'not_regex:/[\r\n]/']]);
         $identity = new MailIdentity(['display_name' => $data['name'], 'address' => $context->remoteLogin, 'reply_to' => $context->remoteLogin, 'verified_at' => now()]);
         $identity->account_id = $account;
@@ -32,7 +32,7 @@ class IdentityController extends Controller
 
     public function update(Request $request, string $account, string $identity, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $data = $request->validate(['name' => ['required', 'string', 'max:255', 'not_regex:/[\r\n]/']]);
         MailIdentity::query()->where('account_id', $account)->whereKey($identity)->firstOrFail()->update(['display_name' => $data['name']]);
 
@@ -41,7 +41,7 @@ class IdentityController extends Controller
 
     public function destroy(Request $request, string $account, string $identity, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $request->validate(['confirmed' => ['required', 'accepted']]);
         $record = MailIdentity::query()->where('account_id', $account)->whereKey($identity)->firstOrFail();
         $record->update(['verified_at' => null]);

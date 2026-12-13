@@ -12,7 +12,7 @@ class SendDraftController extends Controller
 {
     public function __invoke(Request $request, string $account, string $draft, ResolveAccount $resolve, SendDraft $send): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['idempotency_key' => ['required', 'uuid'], 'revision' => ['required', 'integer', 'min:1']]);
         $result = $send->handle($context, $draft, $data['idempotency_key'], $data['revision']);
         $state = $result['state'];

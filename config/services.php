@@ -14,6 +14,12 @@ return [
     |
     */
 
+    'firebase' => [
+        'project_id' => env('FIREBASE_PROJECT_ID'),
+        'credentials' => env('FIREBASE_CREDENTIALS'),
+        'push_enabled' => (bool) env('FIREBASE_PUSH_ENABLED', false),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

@@ -17,7 +17,7 @@ class DraftController extends Controller
 {
     public function index(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $data = $request->validate(['q' => ['nullable', 'string', 'max:500'], 'page' => ['nullable', 'integer', 'min:1', 'max:400']]);
         $needle = mb_strtolower($data['q'] ?? '');
         $page = (int) ($data['page'] ?? 1);
@@ -43,7 +43,7 @@ class DraftController extends Controller
 
     public function destroy(Request $request, string $account, string $draft, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $data = $request->validate(['revision' => ['required', 'integer', 'min:1'], 'confirmed' => ['required', 'accepted']]);
         $lock = Cache::lock('kmail.remote-draft.'.$account.'.'.$draft, 180);
         abort_unless($lock->get(), 409, 'This draft is syncing. Wait before discarding it.');
@@ -73,7 +73,7 @@ class DraftController extends Controller
 
     public function show(Request $request, string $account, string $draft, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $record = Draft::query()->where('account_id', $account)->whereKey($draft)->firstOrFail();
         abort_unless($record->status === 'editing', 409);
 
@@ -83,7 +83,7 @@ class DraftController extends Controller
 
     public function store(SaveDraftRequest $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $draft = MailAccount::query()->findOrFail($account)->drafts()->create([
             'revision' => 1, 'content' => $request->safe()->except('revision'), 'status' => 'editing',
         ]);
@@ -93,7 +93,7 @@ class DraftController extends Controller
 
     public function update(SaveDraftRequest $request, string $account, string $draft, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
 
         return DB::transaction(function () use ($request, $account, $draft): JsonResponse {
             $record = Draft::query()->where('account_id', $account)->whereKey($draft)->lockForUpdate()->firstOrFail();

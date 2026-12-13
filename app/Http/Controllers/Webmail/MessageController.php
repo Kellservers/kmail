@@ -19,7 +19,7 @@ class MessageController extends Controller
 {
     public function unread(Request $request, string $account, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         try {
             return response()->json(['data' => ['unread' => $mailbox->unreadCount($context)]]);
         } catch (CredentialUnavailable $exception) {
@@ -31,7 +31,7 @@ class MessageController extends Controller
 
     public function index(Request $request, string $account, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['section' => ['required', 'regex:/^(inbox|sent|archive|trash|spam|starred|important|clients|clients-aws|all-mail|folder:[a-f0-9-]{36}|label:[a-f0-9-]{36})$/'], 'page' => ['nullable', 'integer', 'min:1', 'max:10000'], 'q' => ['nullable', 'string', 'max:500'], 'cursor' => ['nullable', 'uuid']]);
         app(MailSearch::class)->parse($data['q'] ?? '');
         try {
@@ -47,7 +47,7 @@ class MessageController extends Controller
 
     public function markRead(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         try {
             return response()->json(['data' => $mailbox->markRead($context, $message)]);
         } catch (CredentialUnavailable|HttpExceptionInterface|ModelNotFoundException $exception) {
@@ -59,7 +59,7 @@ class MessageController extends Controller
 
     public function important(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['important' => ['required', 'boolean']]);
         try {
             return response()->json(['data' => $mailbox->setImportant($context, $message, $data['important'])]);
@@ -72,7 +72,7 @@ class MessageController extends Controller
 
     public function markUnread(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         try {
             return response()->json(['data' => $mailbox->markRead($context, $message, false)]);
         } catch (CredentialUnavailable|HttpExceptionInterface|ModelNotFoundException $exception) {
@@ -84,7 +84,7 @@ class MessageController extends Controller
 
     public function star(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['starred' => ['required', 'boolean']]);
         try {
             return response()->json(['data' => $mailbox->setStarred($context, $message, (bool) $data['starred'])]);
@@ -97,7 +97,7 @@ class MessageController extends Controller
 
     public function move(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['destination' => ['required', 'regex:/^(archive|spam|trash|inbox|folder:[a-f0-9-]{36})$/']]);
         try {
             return response()->json(['data' => $mailbox->move($context, $message, $data['destination'])]);
@@ -110,7 +110,7 @@ class MessageController extends Controller
 
     public function destroy(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $request->validate(['confirmed' => ['required', 'accepted']]);
         try {
             return response()->json(['data' => $mailbox->permanentlyDelete($context, $message)]);
@@ -123,7 +123,7 @@ class MessageController extends Controller
 
     public function draftFromMessage(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['mode' => ['required', 'in:forward,remote-draft']]);
         try {
             return response()->json(['data' => $mailbox->draftFromMessage($context, $message, $data['mode'])]);
@@ -136,7 +136,7 @@ class MessageController extends Controller
 
     public function conversation(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         try {
             return response()->json(['data' => $mailbox->conversation($context, $message)]);
         } catch (CredentialUnavailable|HttpExceptionInterface|ModelNotFoundException $exception) {
@@ -148,7 +148,7 @@ class MessageController extends Controller
 
     public function download(Request $request, string $account, string $message, string $part, ResolveAccount $resolve, LiveMailbox $mailbox): StreamedResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         try {
             $file = $mailbox->attachment($context, $message, $part);
         } catch (CredentialUnavailable|HttpExceptionInterface|ModelNotFoundException $exception) {
@@ -164,7 +164,7 @@ class MessageController extends Controller
 
     public function print(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): Response
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         try {
             $data = $mailbox->read($context, $message);
         } catch (CredentialUnavailable|HttpExceptionInterface|ModelNotFoundException $exception) {
@@ -178,7 +178,7 @@ class MessageController extends Controller
 
     public function show(Request $request, string $account, string $message, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         try {
             return response()->json(['data' => ($request->boolean('images') ? $mailbox->read($context, $message, true) : $mailbox->read($context, $message))]);
         } catch (CredentialUnavailable $exception) {

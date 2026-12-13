@@ -39,6 +39,7 @@ return [
     */
 
     'guards' => [
+        'api' => ['driver' => 'passport', 'provider' => 'users'],
         'admin' => ['driver' => 'session', 'provider' => 'administrators'],
         'web' => [
             'driver' => 'session',

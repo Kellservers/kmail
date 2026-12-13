@@ -18,7 +18,7 @@ class DeliveryRecoveryController extends Controller
 {
     public function update(Request $request, string $account, string $delivery, ResolveAccount $resolve, DraftSmtpTransport $transport, SendDraft $send): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['action' => ['required', 'in:sent-copy,retry,cancel,review-delivered,review-not-delivered'], 'confirmed' => ['required', 'accepted'], 'idempotency_key' => ['nullable', 'required_if:action,retry', 'uuid']]);
         $lock = Cache::lock('kmail.delivery-recovery.'.$account.'.'.$delivery, 120);
         abort_unless($lock->get(), 409, 'A recovery action is already in progress.');

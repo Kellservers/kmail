@@ -17,7 +17,7 @@ class ContactController extends Controller
 {
     public function index(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['q' => ['nullable', 'string', 'max:100'], 'page' => ['nullable', 'integer', 'min:1']]);
         $query = Contact::query()->where('user_id', $context->userId)->with('addresses');
         if (($data['q'] ?? '') !== '') {
@@ -41,7 +41,7 @@ class ContactController extends Controller
 
     private function save(Request $request, string $account, ?string $id, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $contact = $id ? Contact::query()->where('user_id', $context->userId)->whereKey($id)->firstOrFail() : new Contact;
         $data = $request->validate(['name' => ['required', 'string', 'max:255'], 'emails' => ['required', 'array', 'min:1', 'max:10'], 'emails.*' => ['required', 'email:rfc', 'max:254', 'distinct']]);
         DB::transaction(function () use ($contact, $context, $data): void {
@@ -58,7 +58,7 @@ class ContactController extends Controller
 
     public function destroy(Request $request, string $account, string $contact, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $request->validate(['confirmed' => ['required', 'accepted']]);
         Contact::query()->where('user_id', $context->userId)->whereKey($contact)->firstOrFail()->delete();
 
@@ -67,7 +67,7 @@ class ContactController extends Controller
 
     public function export(Request $request, string $account, ResolveAccount $resolve): StreamedResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
 
         return response()->streamDownload(function () use ($context): void {
             $output = fopen('php://output', 'w');
@@ -85,7 +85,7 @@ class ContactController extends Controller
 
     public function import(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $request->validate(['file' => ['required', 'file', 'max:1024']]);
         $file = fopen($request->file('file')->getRealPath(), 'r');
         try {
@@ -121,14 +121,14 @@ class ContactController extends Controller
 
     public function groups(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
 
         return response()->json(['data' => ContactGroup::query()->where('user_id', $context->userId)->with('contacts:id')->orderBy('name')->get()->map(fn (ContactGroup $group): array => ['id' => $group->id, 'name' => $group->name, 'contacts' => $group->contacts->pluck('id')])]);
     }
 
     public function saveGroup(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['id' => ['nullable', 'uuid'], 'name' => ['required', 'string', 'max:128'], 'contacts' => ['present', 'array', 'max:500'], 'contacts.*' => ['uuid', 'distinct']]);
         $group = ($data['id'] ?? null) ? ContactGroup::query()->where('user_id', $context->userId)->whereKey($data['id'])->firstOrFail() : new ContactGroup;
         Validator::make($data, ['name' => [Rule::unique('contact_groups', 'name')->where('user_id', $context->userId)->ignore($group->id)]])->validate();
@@ -144,7 +144,7 @@ class ContactController extends Controller
 
     public function deleteGroup(Request $request, string $account, string $group, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $request->validate(['confirmed' => ['required', 'accepted']]);
         ContactGroup::query()->where('user_id', $context->userId)->whereKey($group)->firstOrFail()->delete();
 

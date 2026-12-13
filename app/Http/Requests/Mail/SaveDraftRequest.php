@@ -8,7 +8,7 @@ class SaveDraftRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user('web') !== null;
+        return $this->user() !== null;
     }
 
     public function rules(): array
