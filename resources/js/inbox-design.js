@@ -680,6 +680,7 @@ export function inboxDesign(initial = { key: 'inbox', html: '', title: 'Inbox' }
             this.moveAction = {
                 archive: 'Archiving messages…',
                 spam: 'Moving messages to Spam…',
+                inbox: 'Moving messages to Inbox…',
                 delete: 'Moving messages to Trash…',
                 restore: 'Restoring messages to Inbox…',
                 'permanent-delete': 'Permanently deleting messages…',

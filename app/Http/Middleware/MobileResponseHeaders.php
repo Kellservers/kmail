@@ -11,7 +11,7 @@ class MobileResponseHeaders
     public function handle(Request $request, Closure $next): Response
     {
         $response = $next($request);
-        if (! $request->is('api/mobile/*', 'oauth/*', '.well-known/*', 'mail/security/mobile-devices*')) {
+        if (! $request->is('api/mobile/*', 'api/push/*', 'oauth/*', '.well-known/*', 'mail/security/mobile-devices*')) {
             return $response;
         }
         $response->headers->set('Cache-Control', 'no-store, private');

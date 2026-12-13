@@ -18,7 +18,7 @@ class SelectionController extends Controller
 {
     public function store(Request $request, string $account, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['section' => ['required', 'regex:/^(inbox|sent|archive|trash|spam|starred|important|all-mail|folder:[a-f0-9-]{36}|label:[a-f0-9-]{36})$/'], 'q' => ['nullable', 'string', 'max:500']]);
         $selection = $mailbox->selection($context, $data['section'], $data['q'] ?? '');
         $token = (string) Str::uuid();
@@ -29,7 +29,7 @@ class SelectionController extends Controller
 
     public function batch(Request $request, string $account, string $token, ResolveAccount $resolve, LiveMailbox $mailbox): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['offset' => ['required', 'integer', 'min:0', 'max:999'], 'action' => ['required', 'in:read,move,delete,label'], 'destination' => ['nullable', 'required_if:action,move', 'regex:/^(archive|spam|trash|inbox|folder:[a-f0-9-]{36})$/'], 'label' => ['nullable', 'required_if:action,label', 'uuid'], 'apply' => ['nullable', 'required_if:action,label', 'boolean'], 'confirmed' => ['exclude_unless:action,delete', 'required', 'accepted']]);
         $lock = Cache::lock('kmail.selection-lock.'.$token, 1800);
         abort_unless($lock->get(), 409, 'This selection is already being processed.');

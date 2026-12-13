@@ -107,4 +107,34 @@ class MobilePushTest extends MobileTestCase
             && $request['message']['fid'] === str_repeat('a', 22) && $request['message']['notification'] === ['title' => 'Kmail', 'body' => 'New mail is available.']
             && $request['message']['data'] === ['installation_id' => 'installation', 'account_id' => 'account', 'message_id' => 'message']);
     }
+
+    public function test_mobile_registration_and_revocation_use_the_shared_relay_without_local_firebase_credentials(): void
+    {
+        [$callback, $account, $verifier] = $this->authorizeMailbox();
+        $tokens = $this->exchange($callback, $verifier);
+        config(['push-relay.client_url' => 'https://relay.example.test/api/push/v1', 'push-relay.client_token' => str_repeat('a', 64), 'push-relay.project_id' => 'kmail-project', 'services.firebase.push_enabled' => false, 'services.firebase.credentials' => null]);
+        Http::preventStrayRequests();
+        Http::fake(['https://relay.example.test/api/push/v1/registrations' => Http::response(['data' => ['registered' => true]])]);
+        $headers = ['Authorization' => 'Bearer '.$tokens['access_token']];
+        $this->getJson('/api/mobile/v1/devices/current/push', $headers)->assertOk()->assertJsonPath('data.enabled', true)->assertJsonPath('data.project_id', 'kmail-project');
+        $this->putJson('/api/mobile/v1/devices/current/push', ['fid' => str_repeat('a', 22), 'platform' => 'ios', 'project_id' => 'kmail-project'], $headers)->assertOk();
+        Http::assertSent(fn ($request): bool => $request->method() === 'PUT' && $request['account_id'] === $account->id);
+        $this->putJson('/api/mobile/v1/devices/current/push', ['fid' => str_repeat('b', 22), 'platform' => 'ios', 'project_id' => 'kmail-project'], $headers)->assertOk();
+        Http::assertSent(fn ($request): bool => $request->method() === 'DELETE' && $request['fid'] === str_repeat('a', 22));
+        app(MobileTokens::class)->revoke(MobileGrant::sole());
+        Http::assertSent(fn ($request): bool => $request->method() === 'DELETE' && $request['account_id'] === $account->id && $request['fid'] === str_repeat('b', 22));
+        $this->assertDatabaseHas('mobile_grants', ['account_id' => $account->id, 'push_enabled' => false, 'push_fid' => null]);
+    }
+
+    public function test_unavailable_relay_does_not_mark_the_device_registered(): void
+    {
+        [$callback, $account, $verifier] = $this->authorizeMailbox();
+        $tokens = $this->exchange($callback, $verifier);
+        config(['push-relay.client_url' => 'https://relay.example.test/api/push/v1', 'push-relay.client_token' => str_repeat('a', 64), 'push-relay.project_id' => 'kmail-project', 'services.firebase.push_enabled' => false]);
+        Http::preventStrayRequests();
+        Http::fake(['https://relay.example.test/*' => Http::response([], 503)]);
+        $headers = ['Authorization' => 'Bearer '.$tokens['access_token']];
+        $this->putJson('/api/mobile/v1/devices/current/push', ['fid' => str_repeat('a', 22), 'platform' => 'ios', 'project_id' => 'kmail-project'], $headers)->assertServiceUnavailable();
+        $this->assertDatabaseHas('mobile_grants', ['account_id' => $account->id, 'push_enabled' => false, 'push_fid' => null]);
+    }
 }

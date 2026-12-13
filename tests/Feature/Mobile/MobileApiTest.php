@@ -105,4 +105,46 @@ class MobileApiTest extends MobileTestCase
         $this->getJson('/api/mobile/v1/accounts/'.$other->id.'/messages/message-id/parts/2', $headers)->assertNotFound();
         $this->getJson('/api/mobile/v1/accounts/'.$account->id.'/messages/message-id/parts/2')->assertUnauthorized();
     }
+
+    public function test_mobile_labels_use_bearer_identity_without_a_browser_session(): void
+    {
+        [$callback, $account, $verifier] = $this->authorizeMailbox();
+        $tokens = $this->exchange($callback, $verifier);
+        auth('web')->logout();
+        $headers = ['Authorization' => 'Bearer '.$tokens['access_token']];
+        $base = '/api/mobile/v1/accounts/'.$account->id;
+        $other = MailAccount::factory()->for($account->user)->create();
+
+        $id = $this->postJson($base.'/labels', ['title' => 'Follow up', 'color' => '#4f46e5'], $headers)->assertOk()->json('data.id');
+        $this->getJson($base.'/labels', $headers)->assertOk()->assertJsonPath('data.0.title', 'Follow up');
+        $this->assertDatabaseHas('labels', ['id' => $id, 'account_id' => $account->id, 'title' => 'Follow up']);
+        $this->postJson($base.'/labels', ['title' => '', 'color' => 'invalid'], $headers)->assertUnprocessable();
+        $this->getJson('/api/mobile/v1/accounts/'.$other->id.'/labels', $headers)->assertNotFound();
+        $this->getJson($base.'/labels')->assertUnauthorized();
+        DB::table('oauth_access_tokens')->update(['scopes' => json_encode(['account:read', 'mail:read'])]);
+        MobileGrant::sole()->update(['scopes' => ['account:read', 'mail:read']]);
+        $this->postJson($base.'/labels', ['title' => 'Denied', 'color' => '#4f46e5'], $headers)->assertForbidden();
+        $this->assertDatabaseMissing('labels', ['title' => 'Denied']);
+    }
+
+    public function test_mobile_preferences_and_activity_stay_bound_to_the_granted_mailbox(): void
+    {
+        [$callback, $account, $verifier] = $this->authorizeMailbox();
+        $tokens = $this->exchange($callback, $verifier);
+        auth('web')->logout();
+        $headers = ['Authorization' => 'Bearer '.$tokens['access_token']];
+        $base = '/api/mobile/v1/accounts/'.$account->id;
+        $other = MailAccount::factory()->for($account->user)->create();
+        $values = ['timezone' => 'Africa/Lagos', 'page_size' => 50, 'keyboard' => false, 'html' => true];
+
+        $this->putJson($base.'/preferences', $values, $headers)->assertOk()->assertJsonPath('data.page_size', 50);
+        $this->getJson($base.'/preferences', $headers)->assertOk()->assertJsonPath('data.timezone', 'Africa/Lagos');
+        $this->putJson($base.'/preferences', array_replace($values, ['page_size' => 999]), $headers)->assertUnprocessable();
+        $this->getJson('/api/mobile/v1/accounts/'.$other->id.'/preferences', $headers)->assertNotFound();
+        foreach (['snoozed', 'scheduled', 'outbox'] as $section) {
+            $this->getJson($base.'/activity/'.$section, $headers)->assertOk()->assertJsonPath('data.messages', []);
+        }
+        $this->getJson($base.'/activity/invalid', $headers)->assertNotFound();
+        $this->getJson($base.'/activity/scheduled')->assertUnauthorized();
+    }
 }

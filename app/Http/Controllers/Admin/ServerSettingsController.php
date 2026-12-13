@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Application\Admin\NotificationSettings;
 use App\Application\Admin\SaveServerSettings;
+use App\Application\Mobile\MobileInstallation;
 use App\Domain\Mail\ServerEndpoint;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\UpdateServerSettingsRequest;
@@ -13,11 +15,12 @@ use RuntimeException;
 
 class ServerSettingsController extends Controller
 {
-    public function edit(): View
+    public function edit(NotificationSettings $settings): View
     {
+        $notification = $settings->saved();
         $saved = is_file(config('webmail.setup.deployment_path')) ? json_decode(file_get_contents(config('webmail.setup.deployment_path')), true) : [];
 
-        return view('admin.settings', ['deployment' => ['mail_preset' => $saved['mail_preset'] ?? 'custom',
+        return view('admin.settings', ['notifications' => ['enabled' => $notification['enabled'] ?? config('services.firebase.push_enabled', false), 'configured' => ! empty($notification['credentials']), 'unreadable' => $notification['unreadable'] ?? false, 'mode' => $notification['mode'] ?? (config('push-relay.host_enabled') ? 'direct' : 'relay'), 'relay_url' => $notification['relay_url'] ?? config('push-relay.client_url'), 'relay_configured' => filled($notification['relay_token'] ?? config('push-relay.client_token')), 'installation_id' => app(MobileInstallation::class)->id()], 'deployment' => ['mail_preset' => $saved['mail_preset'] ?? 'custom',
             'name' => config('app.name'), 'theme' => config('webmail.default_theme'),
             'max_attachment_bytes' => config('webmail.max_attachment_bytes'),
             'default_profile' => config('mailservers.default'), 'profiles' => config('mailservers.profiles')]]);

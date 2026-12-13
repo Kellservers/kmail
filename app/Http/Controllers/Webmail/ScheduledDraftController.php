@@ -18,7 +18,7 @@ class ScheduledDraftController extends Controller
 {
     public function store(Request $request, string $account, string $draft, ResolveAccount $resolve, BackgroundCredentialVault $vault): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['revision' => ['required', 'integer', 'min:1'], 'idempotency_key' => ['required', 'uuid'], 'undo' => ['nullable', 'boolean'], 'send_at' => ['required', 'date', 'after:now', 'before:+1 year', 'regex:/(Z|[+-][0-9]{2}:[0-9]{2})$/']]);
         abort_unless(config(($data['undo'] ?? false) ? 'features.undo_send' : 'features.scheduled_send') === true, 403);
         $vault->get($context);
@@ -47,7 +47,7 @@ class ScheduledDraftController extends Controller
 
     public function update(Request $request, string $account, string $operation, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $data = $request->validate(['cancel' => ['required', 'boolean'], 'send_at' => ['nullable', 'required_if:cancel,false', 'date', 'after:now', 'before:+1 year', 'regex:/(Z|[+-][0-9]{2}:[0-9]{2})$/']]);
         DB::transaction(function () use ($account, $operation, $data): void {
             $record = MutationOperation::query()->where('account_id', $account)->where('kind', 'scheduled_send')->whereKey($operation)->lockForUpdate()->firstOrFail();

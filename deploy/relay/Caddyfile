@@ -1,0 +1,10 @@
+{$RELAY_DOMAIN} {
+    encode zstd gzip
+    @relay path /api/push/v1/* /up
+    handle @relay {
+        reverse_proxy app:8080
+    }
+    handle {
+        respond "Not found" 404
+    }
+}

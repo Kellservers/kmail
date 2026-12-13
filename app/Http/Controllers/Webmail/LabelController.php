@@ -15,7 +15,7 @@ class LabelController extends Controller
 {
     public function index(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
 
         return response()->json(['data' => Label::query()->where('account_id', $account)->orderBy('title')->get(['id', 'title', 'color'])]);
     }
@@ -32,7 +32,7 @@ class LabelController extends Controller
 
     private function save(Request $request, string $account, ?string $id, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $label = $id ? Label::query()->where('account_id', $account)->whereKey($id)->firstOrFail() : new Label;
         $data = $request->validate(['title' => ['required', 'string', 'max:128', Rule::unique('labels', 'title')->where('account_id', $account)->ignore($label->id)], 'color' => ['required', 'regex:/^#[a-fA-F0-9]{6}$/']]);
         $label->account_id = $account;
@@ -43,7 +43,7 @@ class LabelController extends Controller
 
     public function destroy(Request $request, string $account, string $label, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $request->validate(['confirmed' => ['required', 'accepted']]);
         Label::query()->where('account_id', $account)->whereKey($label)->firstOrFail()->delete();
 
@@ -52,7 +52,7 @@ class LabelController extends Controller
 
     public function apply(Request $request, string $account, string $label, ResolveAccount $resolve): JsonResponse
     {
-        $resolve->handle($request->user('web'), $account);
+        $resolve->handle($request->user(), $account);
         $ownedLabel = Label::query()->where('account_id', $account)->whereKey($label)->firstOrFail();
         $data = $request->validate(['messages' => ['required', 'array', 'min:1', 'max:100'], 'messages.*' => ['required', 'uuid', 'distinct'], 'apply' => ['required', 'boolean']]);
         DB::transaction(function () use ($account, $ownedLabel, $data): void {

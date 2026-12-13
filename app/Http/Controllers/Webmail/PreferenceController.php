@@ -14,7 +14,7 @@ class PreferenceController extends Controller
 {
     public function update(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['timezone' => ['required', 'timezone'], 'page_size' => ['required', 'integer', 'in:25,50,100'], 'keyboard' => ['required', 'boolean'], 'html' => ['required', 'boolean']]);
         DB::transaction(function () use ($context, $data): void {
             User::query()->whereKey($context->userId)->lockForUpdate()->firstOrFail();

@@ -1,0 +1,15 @@
+.git
+.agents
+.codex
+.env
+.env.*
+.secrets
+**/*service-account*.json
+**/*credentials*.json
+node_modules
+vendor
+storage
+bootstrap/cache/*.php
+tests
+.phpunit.cache
+firebase-debug.log

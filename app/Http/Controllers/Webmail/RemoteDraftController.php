@@ -12,7 +12,7 @@ class RemoteDraftController extends Controller
 {
     public function store(Request $request, string $account, string $draft, ResolveAccount $resolve, RemoteDraftSync $sync): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['revision' => ['required', 'integer', 'min:1'], 'idempotency_key' => ['required', 'uuid'], 'new_copy' => ['nullable', 'boolean'], 'confirmed' => ['exclude_unless:new_copy,true', 'required', 'accepted']]);
 
         return response()->json(['data' => $sync->sync($context, $draft, $data['revision'], $data['idempotency_key'], $data['new_copy'] ?? false)]);

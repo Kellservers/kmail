@@ -611,9 +611,6 @@ class LiveMailbox
             } else {
                 $target = app(MailFolderResolver::class)->resolve($client, $destination, $account->accountId);
             }
-            if ($destination === 'inbox') {
-                abort_unless(app(MailFolderResolver::class)->resolve($client, 'trash', $account->accountId)?->path === $folder->remote_path, 409, 'Only messages in Trash can be restored.');
-            }
             abort_unless($target, 409, 'The destination folder is not configured on this server.');
             abort_if($target->path === $folder->remote_path, 409, 'This message is already in the destination folder.');
             $remote = $client->getFolderByPath($folder->remote_path);

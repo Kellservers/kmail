@@ -12,6 +12,6 @@
 </head>
 <body class="bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background font-body antialiased">
     {{ $slot }}
-    @unless(request()->routeIs('design-system', 'design-system.*'))<x-kmail.toast />@endunless
+    @if(request()->hasSession() && ! request()->routeIs('design-system', 'design-system.*'))<x-kmail.toast />@endif
 </body>
 </html>

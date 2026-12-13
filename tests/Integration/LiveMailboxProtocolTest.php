@@ -86,7 +86,7 @@ class LiveMailboxProtocolTest extends TestCase
             }
         }
         $client->disconnect();
-        foreach (['archive', 'spam', 'trash'] as $destination) {
+        foreach (['archive', 'spam', 'inbox', 'trash'] as $destination) {
             $oldId = $message['id'];
             $this->assertSame($destination, app(LiveMailbox::class)->move($context, $oldId, $destination)['destination']);
             $message = collect(app(LiveMailbox::class)->listing($context, $destination)['messages'])->firstWhere('subject', $subject);

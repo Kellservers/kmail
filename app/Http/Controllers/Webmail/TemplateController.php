@@ -13,14 +13,14 @@ class TemplateController extends Controller
 {
     public function index(Request $request, string $account, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
 
         return response()->json(['data' => MailTemplate::query()->where('user_id', $context->userId)->where('account_id', $account)->orderBy('title')->limit(100)->get(['id', 'title'])]);
     }
 
     public function show(Request $request, string $account, string $template, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $record = MailTemplate::query()->where('user_id', $context->userId)->where('account_id', $account)->whereKey($template)->firstOrFail();
 
         return response()->json(['data' => ['id' => $record->id, 'title' => $record->title, 'html' => $record->body_html ?? '', 'text' => $record->body_text ?? '']]);
@@ -38,7 +38,7 @@ class TemplateController extends Controller
 
     private function save(Request $request, string $account, ?string $id, ResolveAccount $resolve, SafeEmailHtml $sanitizer): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $record = $id ? MailTemplate::query()->where('user_id', $context->userId)->where('account_id', $account)->whereKey($id)->firstOrFail() : new MailTemplate;
         $data = $request->validate(['title' => ['required', 'string', 'max:128'], 'html' => ['nullable', 'string', 'max:50000'], 'text' => ['nullable', 'string', 'max:10000']]);
         $html = $sanitizer->sanitize($data['html'] ?? '');
@@ -52,7 +52,7 @@ class TemplateController extends Controller
 
     public function destroy(Request $request, string $account, string $template, ResolveAccount $resolve): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $request->validate(['confirmed' => ['required', 'accepted']]);
         MailTemplate::query()->where('user_id', $context->userId)->where('account_id', $account)->whereKey($template)->firstOrFail()->delete();
 

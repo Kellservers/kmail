@@ -13,9 +13,14 @@ abstract class TestCase extends BaseTestCase
 {
     private ?string $installationFixture = null;
 
+    private ?string $notificationEnvironment = null;
+
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->notificationEnvironment = tempnam(sys_get_temp_dir(), 'kmail-notification-env-');
+        config(['webmail.setup.environment_path' => $this->notificationEnvironment]);
 
         $this->installationFixture = tempnam(sys_get_temp_dir(), 'kmail-installed-');
         config(['webmail.setup.lock_path' => $this->installationFixture]);
@@ -38,6 +43,9 @@ abstract class TestCase extends BaseTestCase
     {
         if ($this->installationFixture && is_file($this->installationFixture)) {
             unlink($this->installationFixture);
+        }
+        if ($this->notificationEnvironment && is_file($this->notificationEnvironment)) {
+            unlink($this->notificationEnvironment);
         }
         parent::tearDown();
     }

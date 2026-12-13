@@ -18,6 +18,7 @@ return [
         'project_id' => env('FIREBASE_PROJECT_ID'),
         'credentials' => env('FIREBASE_CREDENTIALS'),
         'push_enabled' => (bool) env('FIREBASE_PUSH_ENABLED', false),
+        'workload_identity' => (bool) env('FIREBASE_USE_WORKLOAD_IDENTITY', false),
     ],
 
     'postmark' => [

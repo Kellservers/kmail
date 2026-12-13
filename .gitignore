@@ -28,3 +28,8 @@ Homestead.json
 Homestead.yaml
 Thumbs.db
 *.zip
+
+# Runtime relay secrets and deployment environment.
+/.secrets/
+/.env.relay
+/.env.notifications.lock

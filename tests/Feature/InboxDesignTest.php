@@ -19,6 +19,8 @@ class InboxDesignTest extends TestCase
             ->get('/mail/inbox')->assertOk()->assertDontSee('Q4 Dovecot TLS Rotation')
             ->assertSee('Drop files here or click to attach')->assertDontSee('Q4_Relay_Audit.pdf')
             ->assertSee('data-inbox-action="compose"', false)
+            ->assertSee("moveMessages(page === 'spam' ? 'inbox' : 'spam')")
+            ->assertSee("page === 'spam' ? 'Move to Inbox' : 'Report spam'")
             ->assertSee('data-sidebar-navigation', false)->assertSee('data-sidebar-footer', false)
             ->assertSee('h-dvh overflow-hidden', false)->assertSee('km-scrollbar-hidden min-h-0', false)
             ->assertSee('action="'.route('mail.sign-out').'"', false)->assertSee('submitForm($event)', false)

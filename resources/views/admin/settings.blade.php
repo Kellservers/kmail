@@ -8,6 +8,7 @@
         <aside class="md:col-span-3 rounded-md bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant p-md flex flex-col gap-sm"><span class="font-label text-label-md">Administration</span><a href="{{ route('admin.settings.edit') }}" class="flex items-center gap-sm px-md py-xs rounded bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container"><x-kmail.icon name="server" />Server settings</a></aside>
         <main class="md:col-span-9 flex flex-col gap-lg">
             @include('install.partials.mail-server', ['adminPanel' => true, 'formAction' => route('admin.settings.update'), 'backUrl' => route('mail.sign-in')])
+            @include('admin.partials.notifications')
         </main>
     </div>
 </div>

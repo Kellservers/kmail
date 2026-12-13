@@ -36,7 +36,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(prepend: [RedirectToInstallation::class, InstallationSession::class], append: [RestoreRememberedMailbox::class, AjaxFormResponse::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['db_password', 'admin_password', 'admin_password_confirmation', 'code', 'code_verifier', 'refresh_token', 'token', 'client_secret']);
+        $exceptions->dontFlash(['relay_token', 'firebase_credentials', 'db_password', 'admin_password', 'admin_password_confirmation', 'code', 'code_verifier', 'refresh_token', 'token', 'client_secret']);
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*', 'mail/accounts', 'mail/accounts/*', 'oauth/token', 'oauth/revoke', '.well-known/*') || $request->expectsJson(),
         );

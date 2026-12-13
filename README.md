@@ -444,3 +444,31 @@ Your mail. Your infrastructure. Your workspace.
 [GitHub Repository](https://github.com/Kellservers/kmail) · [Releases](https://github.com/Kellservers/kmail/releases) · [Issues](https://github.com/Kellservers/kmail/issues)
 
 </div>
+
+
+### Shared notification relay hosting
+
+The backend includes a dedicated relay deployment in `deploy/relay`. It serves the notification API only, with Caddy HTTPS, MySQL, persistent storage, automatic migrations, and scheduled maintenance. It does not replace an existing webmail website. Point a dedicated relay hostname at a server with Docker Engine/Compose and ports 80/443 available, then run:
+
+```sh
+sh deploy/relay/prepare.sh relay.example.com /absolute/path/firebase-service-account.json
+sh deploy/relay/start.sh
+docker compose --env-file .env.relay -f deploy/relay/compose.yaml exec app php artisan mobile:relay-status
+```
+
+To transfer the backend using an existing, authorized SSH connection, run `sh deploy/relay/upload.sh your-ssh-alias /srv/kmail-relay`; SSH host verification stays enabled and runtime secrets/data are excluded from the upload. Hosting access must be connected once by its owner, independently of mailbox sign-in.
+
+The preparation script creates persistent encryption/database keys under ignored `.secrets/`, retains existing credentials on later runs, and never prints their contents. Keep `.secrets/`, `.env.relay`, database backups, and the storage volume secure. Startup requires a sender credential for the configured Firebase project. Docker is optional on an existing PHP host: deploy this backend, apply migrations, configure the `KMAIL_PUSH_RELAY_*` and `FIREBASE_*` environment values, and run Laravel's scheduler through the host's existing process manager.
+
+Enroll each trusted Kmail installation using `php artisan mobile:relay-installation INSTALLATION_UUID` on the relay host. Store its issued token only on that installation with `KMAIL_PUSH_RELAY_URL=https://relay.example.com/api/push/v1` and `KMAIL_PUSH_RELAY_TOKEN`. Phone registration then happens automatically after mailbox sign-in when the user has enabled notifications; Firebase/hosting administrator access is never granted to mailbox users. Revoke an installation with the command's `--revoke` option.
+
+`GET /api/push/v1/health` reports redacted readiness and returns 503 until the sender and database are configured. `php artisan mobile:relay-status` provides local diagnostics without exposing credentials. For a Google Cloud Run deployment, `FIREBASE_USE_WORKLOAD_IDENTITY=true` uses the assigned runtime service identity instead of a downloaded JSON key. Assign a dedicated service account the Firebase Cloud Messaging API Admin role; hosting/deployment IAM access is separate. Google-hosted dynamic PHP/container execution requires a linked Cloud Billing account; this repository does not enable billing or deploy resources automatically.
+
+
+### Administrator-managed Firebase credentials
+
+Independent servers should select **Shared Kmail relay** under **Administration → Server settings → Mobile notifications**. The administrator supplies the HTTPS relay API URL and the installation credential issued by the relay operator using `mobile:relay-installation`. The form displays the installation ID for enrollment. The URL and credential are saved in `.env`; the credential is never returned to the form or phone. Selecting relay delivery removes the sender key saved through the form. Mailbox users simply install the official APK, sign in, and allow notifications. The Firebase project stays the same across servers; no custom APK is required. Relay enrollment remains restricted to approved installations.
+
+The relay operator can configure the sender under **Administration → Server settings → Mobile notifications**. Saving requires the administrator password. Upload the Firebase service-account JSON for the project used by the mobile app; the public `google-services.json` is not a sender key. The official app uses `kmail-mobile-2026`; independent Firebase projects require matching app builds and `KMAIL_MOBILE_FIREBASE_PROJECT_ID`.
+
+The form writes `FIREBASE_ADMIN_MANAGED`, `FIREBASE_PROJECT_ID`, `FIREBASE_PUSH_ENABLED`, and `FIREBASE_SERVICE_ACCOUNT_JSON` into the server's `.env` without application encryption. It preserves unrelated settings, clears Laravel's configuration cache, and keeps `.env` permissions at `0600`. The credential is never echoed into the form or sent to the phone. Disabling notifications remains authoritative; removing a saved credential does not reactivate old environment/relay credentials. Keep `.env` out of Git and the public document root. Firebase messaging can use the no-cost Spark plan and the existing PHP host; keep the existing Laravel scheduler running for delivery.

@@ -1,0 +1,87 @@
+name: kmail-relay
+x-app: &app
+  image: kmail-relay:local
+  build:
+    context: ../..
+    dockerfile: deploy/relay/Dockerfile
+  env_file: ../../.env.relay
+  environment:
+    APP_KEY_FILE: /run/secrets/app_key
+    DB_PASSWORD_FILE: /run/secrets/database_password
+  volumes:
+    - relay-storage:/var/www/html/storage
+  secrets:
+    - app_key
+    - database_password
+    - firebase_credentials
+  networks: [backend]
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: kmail_relay
+      MYSQL_USER: kmail
+      MYSQL_PASSWORD_FILE: /run/secrets/database_password
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/database_root_password
+    secrets: [database_password, database_root_password]
+    volumes: [relay-database:/var/lib/mysql]
+    networks: [backend]
+    healthcheck:
+      test: [CMD-SHELL, "MYSQL_PWD=$$(cat /run/secrets/database_root_password) mysqladmin ping -h 127.0.0.1 -u root --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+  migrate:
+    <<: *app
+    command: [php, artisan, migrate, --force, --no-interaction]
+    restart: "no"
+    depends_on:
+      db: {condition: service_healthy}
+  app:
+    <<: *app
+    restart: unless-stopped
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, http://127.0.0.1:8080/api/push/v1/health]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+  scheduler:
+    <<: *app
+    command: [php, artisan, schedule:work, --no-interaction]
+    restart: unless-stopped
+    depends_on:
+      app: {condition: service_healthy}
+  https:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      RELAY_DOMAIN: ${RELAY_DOMAIN:?Set RELAY_DOMAIN in .env.relay}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - relay-certificates:/data
+      - relay-caddy-config:/config
+    networks: [backend]
+    depends_on:
+      app: {condition: service_healthy}
+networks:
+  backend:
+volumes:
+  relay-storage:
+  relay-database:
+  relay-certificates:
+  relay-caddy-config:
+secrets:
+  app_key:
+    file: ../../.secrets/relay-app-key
+  database_password:
+    file: ../../.secrets/relay-db-password
+  database_root_password:
+    file: ../../.secrets/relay-db-root-password
+  firebase_credentials:
+    file: ../../.secrets/firebase-service-account.json

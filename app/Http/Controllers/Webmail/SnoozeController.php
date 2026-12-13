@@ -16,7 +16,7 @@ class SnoozeController extends Controller
 {
     public function store(Request $request, string $account, string $message, ResolveAccount $resolve, BackgroundCredentialVault $vault, LiveMailbox $mailbox, SnoozeMailbox $snooze): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $data = $request->validate(['wake_at' => ['required', 'date', 'after:now', 'before:+1 year', 'regex:/(Z|[+-][0-9]{2}:[0-9]{2})$/']]);
         abort_unless(config('features.snooze') === true, 403);
         $vault->get($context);
@@ -28,7 +28,7 @@ class SnoozeController extends Controller
 
     public function update(Request $request, string $account, string $snoozed, ResolveAccount $resolve, LiveMailbox $mailbox, SnoozeMailbox $snooze): JsonResponse
     {
-        $context = $resolve->handle($request->user('web'), $account);
+        $context = $resolve->handle($request->user(), $account);
         $snooze->wake($context, $snoozed, $mailbox);
 
         return response()->json(['data' => ['awake' => true]]);
